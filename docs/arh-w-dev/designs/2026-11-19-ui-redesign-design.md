@@ -84,7 +84,7 @@ Inside A, my calls:
 
 - Basecoat is an **npm dependency** (`basecoat-css`) imported into `input.css`. A new small script (`scripts/vendor-assets.mjs`, run by `npm run build`) copies its JS and anime.js's UMD bundle into `static/js/vendor/`; the copies are committed like `tailwind.css`, and CI's freshness check covers them. Upgrades are a version bump plus rebuild.
 - Readfine owns its components as **Jinja macros** in `templates/ui/` that render Basecoat markup. Templates never hand-write component markup, so a Basecoat change is made in one place.
-- **Motion** lives in one module, `static/js/ui/motion.js`. It holds the tokens, the reduced-motion guard and the HTMX hooks. Templates declare intent with `data-motion="…"` attributes; no inline anime.js calls in templates.
+- **Motion** lives in one module, `static/js/ui/motion.js`. It holds the tokens, the reduced-motion guard and the HTMX hooks. Templates declare intent with `data-motion="…"` attributes; no inline anime.js calls in templates. Since the motion stages the layer is two files, `motion.js` and `motion-presets.js`; the [motion design](2026-11-28-motion-design.md) is the current description.
 - `app.js` shrinks **by zone**: each wave moves its zone's code into `static/js/ui/<zone>.js` behind the same DOM contract, and deletes the old code. No big-bang JS rewrite.
 
 ## 5. Design

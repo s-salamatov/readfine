@@ -1,6 +1,6 @@
 // The second file of the motion layer (design:
 // docs/arh-w-dev/designs/2026-11-28-motion-design.md, §6.1): the presets of stages 2
-// and 3 and their wiring. A classic script, loaded deferred right after ui/motion.js.
+// to 4 and their wiring. A classic script, loaded deferred right after ui/motion.js.
 //
 // It talks to the core only through RFMotion.play, definePreset, reduced, tokens and
 // springEase and through the layer-internal bridge RFMotion._layer { REST, vtSwap, claim }. All engine
@@ -16,6 +16,10 @@
 //   article                       §6.4.1 (article target), §6.4.4 (j/k)
 //   swipe                         §6.4.5
 //   overlays and reveals          §6.4.2, §6.5, §6.7
+//   forms, settings, assistant    §6.4.1, §6.4.4, §6.7, §6.9. Its global listeners:
+//     and loading                 htmx:beforeSend, htmx:afterRequest, rf:settingsaved,
+//                                 rf:settingreverted, relevance-terms-saved,
+//                                 rf:sourceschanged; the rest runs on the hooks above.
 (function () {
   'use strict';
   var M = window.RFMotion;
@@ -963,7 +967,8 @@
     if (!d.shouldSwap || e.defaultPrevented) return;
     before(d.target);
     var id = d.target && d.target.id;
-    if (id && (id === INLINE || finishing.has(id) || (awaited.has(id) && awaited.get(id).el === d.target))) {
+    if (hidesAtSettle(d)
+      || (id && (id === INLINE || finishing.has(id) || (awaited.has(id) && awaited.get(id).el === d.target)))) {
       settleAtOnce(d);
     }
   });
@@ -1218,8 +1223,10 @@
     M.play(name, node, opts);
   }
 
-  // play(element, change): change is the batch's childList summary of that element
-  // ({ added, removed, isNew(el) }), for 'child' and 'text' only.
+  // play(element, change): change is the batch's childList summary of that element,
+  // for 'child' and 'text' only: { added, removed, gone, all, isNew(el) }. added leaves
+  // out the nodes another path has dealt with, all keeps them (what htmx swapped in);
+  // gone are the removed elements.
   var REGISTRY = Object.freeze([
     {
       selector: 'dialog.dialog, dialog.alert-dialog, dialog.command-dialog', signal: 'open',
@@ -1259,7 +1266,11 @@
       selector: '#toaster', signal: 'child',
       play: function (el, change) {
         change.added.forEach(function (n) {
-          if (n.matches('.toast')) take('toast-in', n);
+          if (!n.matches('.toast')) return;
+          take('toast-in', n);
+          // The tick of a confirm (§6.3): the icon of a success toast.
+          var tick = n.matches('[data-category="success"]') && n.querySelector('.toast-content > svg');
+          if (tick && playable(n)) M.play('pop', tick);
         });
       },
     },
@@ -1299,7 +1310,7 @@
         });
       },
     },
-  ].map(Object.freeze));
+  ].concat(stage4Entries()).map(Object.freeze));
 
   // One selector per watched attribute and one for childList, so that an element nothing
   // is registered for costs one matches() per record (§6.10).
@@ -1333,15 +1344,22 @@
       }
       var change = children.get(el);
       if (!change) {
-        change = { added: [], removed: false, isNew: function (n) { return within(added, n); } };
+        change = {
+          added: [], all: [], gone: [], removed: false,
+          isNew: function (n) { return within(added, n); },
+        };
         children.set(el, change);
       }
       Array.prototype.forEach.call(r.addedNodes, function (n) {
-        if (n.nodeType === 1 && n.parentNode === el && !handled.has(n) && change.added.indexOf(n) === -1) {
-          change.added.push(n);
-        }
+        if (n.nodeType !== 1 || n.parentNode !== el || change.all.indexOf(n) !== -1) return;
+        change.all.push(n);
+        if (!handled.has(n)) change.added.push(n);
       });
-      if (Array.prototype.some.call(r.removedNodes, function (n) { return n.nodeType === 1; })) change.removed = true;
+      Array.prototype.forEach.call(r.removedNodes, function (n) {
+        if (n.nodeType !== 1) return;
+        change.removed = true;
+        change.gone.push(n);
+      });
     });
     return { attributes: attributes, children: children };
   }
@@ -1407,5 +1425,342 @@
       if (!playable(sheet)) return;
       M.play('sidebar-sheet', sheet, { open: open, backdrop: document.getElementById('mobile-sidebar-backdrop') });
     }).observe(root, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+  });
+
+  // === forms, settings, assistant and loading (s4-T1) ===========================
+  //
+  // Settings answer their domain events, forms and the assistant the settle of their
+  // swap, indicators the request itself, and the rest is bound by selector (the templates
+  // concerned are part of the offline snapshot, or modules build the nodes).
+
+  var TYPING = '[id$="-typing"]';
+  var TRANSCRIPT = '#general-chat-messages, [id^="chat-messages-"]';
+  var CHAT_PATH = /\/(?:htmx\/ai-chat|articles\/\d+\/ai-chat)$/;
+  var POLLING = '[hx-trigger*="every"], [hx-trigger^="load"]';
+  var INDICATORS = '.htmx-request.htmx-indicator, .htmx-request .htmx-indicator';
+  var TEXT_FIELD = 'textarea, input:not([type]), input[type="text"], input[type="url"]';
+  var SOURCE_ROW = '[id^="source-row-"]';
+  var SKELETONS = 10;
+  var NEW_ROWS = 2;
+
+  // Three swings; the ring beside it is the border flash (a CSS class of the core).
+  M.definePreset('attention', {
+    keys: ['translate'], budget: M.tokens.fastMax, frequent: true,
+    build: function (t) {
+      var frames = ['0px 0px', '-4px 0px', '4px 0px', '-4px 0px', '4px 0px', '-2px 0px', L.REST];
+      return [{ target: t, frames: { translate: frames }, duration: M.tokens.fastMax }];
+    },
+  });
+
+  function attend(el) {
+    if (!el) return;
+    M.play('attention', el);
+    M.play('attention-ring', el);
+  }
+
+  // --- settings -----------------------------------------------------------------
+
+  // The first control of that name, for radios the checked one.
+  function named(field) {
+    var all = Array.prototype.filter.call(document.getElementsByName(String(field)), function (el) {
+      return el.matches('input:not([type="hidden"]), select, textarea');
+    });
+    if (!all.length || all[0].type !== 'radio') return all[0] || null;
+    return all.filter(function (el) { return el.checked; })[0] || all[0];
+  }
+
+  // What is seen of a control: itself, or, when it is visually hidden (a segmented
+  // radio), what its label shows after it.
+  function face(control) {
+    if (!control) return null;
+    if (!control.classList.contains('sr-only') && rendered(control)) {
+      var box = control.getBoundingClientRect();
+      if (box.width > 1 && box.height > 1) return control;
+    }
+    var label = control.closest('label');
+    return label ? control.nextElementSibling || label : null;
+  }
+
+  function onSetting(type, answer) {
+    document.addEventListener(type, function (e) {
+      var el = e.detail && face(named(e.detail.field));
+      if (el && onScreen(el)) answer(el);
+    });
+  }
+
+  onSetting('rf:settingsaved', function (el) { M.play('confirm', el); });
+  onSetting('rf:settingreverted', attend);
+
+  // The event comes before htmx swaps the saved list in, so the ring waits for that
+  // settle; the timer covers a response that swaps nothing.
+  var termsTimer = null;
+
+  function ringTerms() {
+    if (termsTimer === null) return;
+    clearTimeout(termsTimer);
+    termsTimer = null;
+    var area = document.getElementById('relevance_terms');
+    if (area && onScreen(area)) M.play('confirm', area);
+  }
+
+  document.addEventListener('relevance-terms-saved', function () {
+    clearTimeout(termsTimer);
+    termsTimer = setTimeout(ringTerms, M.tokens.fast);
+  });
+  onSettled(function (e) { if (e.target && e.target.id === 'relevance_terms') ringTerms(); });
+
+  // --- busy-in (m10) ------------------------------------------------------------
+  //
+  // htmx marks the indicators between beforeRequest and beforeSend. The fade is stopped
+  // with its request: during its delay it holds the indicator invisible.
+
+  var busy = new WeakSet(); // indicators fading in for a request
+  var busyBy = new WeakMap(); // request -> [{ el, handle }]
+
+  function requestOf(e) { return e.detail && (e.detail.requestConfig || e.detail.xhr); }
+
+  document.addEventListener('htmx:beforeSend', function (e) {
+    var request = requestOf(e);
+    if (!request) return;
+    var started = [];
+    Array.prototype.forEach.call(document.querySelectorAll(INDICATORS), function (el) {
+      if (busy.has(el) || !playable(el) || !inView(el)) return;
+      var handle = M.play('busy-in', el);
+      if (!handle) return;
+      busy.add(el);
+      started.push({ el: el, handle: handle });
+    });
+    if (started.length) busyBy.set(request, started);
+  }, true);
+
+  document.addEventListener('htmx:afterRequest', function (e) {
+    var request = requestOf(e);
+    var started = request && busyBy.get(request);
+    if (!started) return;
+    busyBy.delete(request);
+    started.forEach(function (one) {
+      busy.delete(one.el);
+      one.handle.stop();
+    });
+  }, true);
+
+  // --- forms and the assistant's reply, after settle ----------------------------
+
+  var ruled = new WeakSet(); // requests answered: a swap settles each new element
+
+  function chatPost(config) {
+    return !!config && config.verb === 'post' && CHAT_PATH.test(config.path || '');
+  }
+
+  // Does this swap bring something a rule below fades in? Then it settles at once.
+  function hidesAtSettle(d) {
+    return chatPost(d.requestConfig) || (d.boosted === true && d.target === document.body)
+      || String(d.serverResponse || '').indexOf('aria-invalid="true"') !== -1;
+  }
+
+  // The reply comes with the whole chat area, so nothing else sees it arrive. The module
+  // scrolls to it a frame later: it need not be in view yet.
+  function reply(area) {
+    var error = area.querySelector('[data-chat-error]');
+    if (error) {
+      if (playable(error)) attend(error);
+      return;
+    }
+    var transcript = area.querySelector(TRANSCRIPT);
+    var last = transcript && transcript.lastElementChild;
+    if (last && !last.matches('[data-role="user"], .justify-end') && playable(last)) M.play('fade-up', last);
+  }
+
+  function formError(root) {
+    var field = root.querySelector('[aria-invalid="true"]');
+    if (!field) return false;
+    if (playable(field) && inView(field)) {
+      attend(field);
+      var id = (field.getAttribute('aria-describedby') || '').split(/\s+/)
+        .filter(function (token) { return /-error$/.test(token); })[0];
+      var text = id && document.getElementById(id);
+      if (text) reveal('fade-up-short', text);
+    }
+    return true;
+  }
+
+  onSettled(function (e) {
+    var d = e.detail || {};
+    var config = d.requestConfig;
+    var target = d.target;
+    if (!config || !target || ruled.has(config) || configPoll.get(config) === true) return;
+    ruled.add(config);
+    // A same-id replacement is found again under its id.
+    var root = target.isConnected ? target : target.id && document.getElementById(target.id);
+    if (!root) return;
+    if (chatPost(config)) { reply(root); return; }
+    var requester = config.elt;
+    var form = requester && requester.closest ? requester.closest('form') : null;
+    if (!form && d.boosted !== true) return;
+    if (d.boosted === true && root === document.body && !L.vtSwap(target)) {
+      var main = Array.prototype.filter.call(root.querySelectorAll('main'), function (el) {
+        return playable(el) && inView(el);
+      })[0];
+      if (main) M.play('fade-up', main);
+    }
+    if (formError(root)) return;
+    // The one sticky Save bar (§7): its button rings; no other form answers success.
+    if (!form || form.id !== 'reading-form' || root.id !== 'reading-form' || config.verb !== 'post') return;
+    var status = d.xhr && d.xhr.status;
+    var submit = status >= 200 && status < 300 && root.querySelector('[type="submit"]');
+    if (submit) reveal('confirm', submit);
+  });
+
+  // --- saved and new sources ----------------------------------------------------
+
+  var saved = null; // { id | known, timer }: the row the next table swap should flash
+
+  function dropSaved() {
+    if (saved) clearTimeout(saved.timer);
+    saved = null;
+  }
+
+  // Capture: before the modules switch the tab and ask for the table.
+  document.addEventListener('rf:sourceschanged', function (e) {
+    var d = e.detail || {};
+    if (d.kind === 'opml') return; // many rows at once
+    dropSaved();
+    var next = { id: d.id === undefined || d.id === null ? null : String(d.id), known: null };
+    if (next.id === null) {
+      // Behind the Stats tab there are no rows to compare with: every one would be new.
+      if (document.querySelector('#tab-stats[aria-pressed="true"]')) return;
+      next.known = new Set(Array.prototype.map.call(document.querySelectorAll(SOURCE_ROW), function (el) {
+        return el.id;
+      }));
+    }
+    next.timer = setTimeout(dropSaved, M.tokens.slow * 10);
+    saved = next;
+  }, true);
+
+  onSettled(function (e) {
+    var target = e.detail && e.detail.target;
+    if (!saved || !target || target.id !== 'feeds-list') return;
+    var wanted = saved;
+    dropSaved();
+    var rows = wanted.id !== null ? [document.getElementById('source-row-' + wanted.id)]
+      : Array.prototype.filter.call(document.querySelectorAll(SOURCE_ROW), function (el) {
+        return !wanted.known.has(el.id);
+      }).slice(0, NEW_ROWS);
+    rows.forEach(function (row) { if (row) reveal('flash', row); });
+  });
+
+  // --- bound by selector --------------------------------------------------------
+
+  function idsIn(nodes) {
+    var ids = new Set();
+    nodes.forEach(function (node) {
+      if (node.id) ids.add(node.id);
+      Array.prototype.forEach.call(node.querySelectorAll('[id]'), function (el) { ids.add(el.id); });
+    });
+    return ids;
+  }
+
+  // The nodes among these and under them that match.
+  function found(nodes, selector) {
+    return nodes.reduce(function (out, node) {
+      if (node.matches(selector)) out.push(node);
+      return out.concat(Array.prototype.slice.call(node.querySelectorAll(selector)));
+    }, []);
+  }
+
+  // The stage 4 part of the registry above, which calls this while it is built.
+  function stage4Entries() {
+    return [
+      {
+        // The reader's own message: ui/assistant.js appends it together with the typing
+        // indicator. A cleared or restored transcript removes nodes or brings no indicator.
+        selector: '#general-chat-messages, [id^="chat-messages-"]', signal: 'child',
+        play: function (el, change) {
+          if (change.isNew(el) || change.removed) return;
+          if (!change.added.some(function (n) { return n.matches(TYPING); })) return;
+          change.added.forEach(function (n) {
+            if (!n.matches(TYPING)) take('fade-up-short', n, { dx: 4, dy: 0 });
+          });
+        },
+      },
+      {
+        selector: '#general-chat-area, #rf-assistant-chat, [id^="chat-area-"]', signal: 'child',
+        play: function (el, change) {
+          change.added.forEach(function (n) {
+            if (!n.matches('[data-chat-error]') || !playable(n)) return;
+            handled.add(n);
+            attend(n);
+          });
+        },
+      },
+      {
+        // Polls fill it too, and the result itself arrives on one: the content decides.
+        selector: '#catchup-result', signal: 'child',
+        play: function (el, change) {
+          var result = change.all.filter(function (n) {
+            return !n.matches(POLLING) && !replacingHas(n.id) && !entranceOf(n);
+          })[0];
+          if (result && playable(result)) M.play('fade-up', result);
+        },
+      },
+      {
+        // The list is swapped whole: only the configurations that were not there cascade.
+        selector: '#catchup-configs-list-wrapper, #catchup-configs-list', signal: 'child',
+        play: function (el, change) {
+          var old = idsIn(change.gone);
+          var items = found(change.all, 'li').filter(function (li) { return !li.id || !old.has(li.id); });
+          if (items.length && playable(el)) M.play('list-enter', el, { items: items });
+        },
+      },
+      {
+        selector: '[id^="config-menu-"]:not([id^="config-menu-container-"])', signal: 'class',
+        play: function (el) { reveal('menu-in', el, { items: el.querySelectorAll('button') }); },
+      },
+      {
+        // The feeds found, else the one alert that is the result.
+        selector: '#feed-test-result', signal: 'child',
+        play: function (el, change) {
+          var items = found(change.all, 'li');
+          if (!items.length) items = found(change.all, '.alert');
+          if (items.length && playable(el)) M.play('list-enter', el, { items: items });
+        },
+      },
+      {
+        selector: '#welcome-error', signal: 'text',
+        play: function (el) {
+          if (!el.textContent.trim()) return;
+          reveal('fade-up-short', el);
+          var form = el.closest('form');
+          var field = form && form.querySelector(TEXT_FIELD);
+          if (field && playable(field) && inView(field)) attend(field);
+        },
+      },
+    ];
+  }
+
+  // Skeletons, wherever they appear; the article list's own veil has its entrance above.
+  onMutations(function (records, added) {
+    var seen = new Set();
+    added.forEach(function (node) {
+      if (node.isConnected) found([node], '.skeleton').forEach(function (el) { seen.add(el); });
+    });
+    var left = SKELETONS;
+    seen.forEach(function (el) {
+      if (left < 1 || el.closest('#' + LIST) || !playable(el) || !inView(el)) return;
+      left--;
+      M.play('fade-up-short', el);
+    });
+  });
+
+  // First paint (§6.9): the two presets without a hidden start, for what a full page
+  // load reports (a rejected sign-in). They are not entrances.
+  onStart(function () {
+    var marked = document.querySelectorAll('[data-motion="attention"], [data-motion="flash"]');
+    Array.prototype.forEach.call(marked, function (el) {
+      if (el.hasAttribute(DONE) || !playable(el) || !inView(el)) return;
+      el.setAttribute(DONE, '');
+      if (el.getAttribute('data-motion') === 'flash') M.play('flash', el);
+      else attend(el);
+    });
   });
 })();

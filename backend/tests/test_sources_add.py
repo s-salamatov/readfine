@@ -12,7 +12,7 @@ import pytest_asyncio
 from bs4 import BeautifulSoup
 from fastapi import Depends
 from jinja2 import ChoiceLoader, DictLoader
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.auth.dependencies import get_current_user
@@ -172,7 +172,8 @@ async def test_sources_sheet_response_contract(sources_client, monkeypatch):
                 assert response.content == b''
                 assert response.headers['HX-Reswap'] == 'none'
                 event = json.loads(response.headers['HX-Trigger'])
-                assert event['rf:sourceschanged'] == {'kind': 'subscribe'}
+                new_id = await db.scalar(select(func.max(UserFeed.id)).where(UserFeed.user_id == user_id))
+                assert event['rf:sourceschanged'] == {'kind': 'subscribe', 'id': new_id}
                 assert event['sidebarRefresh'] is True
                 assert event['showToast']['type'] == 'ok'
             else:
@@ -185,7 +186,7 @@ async def test_sources_sheet_response_contract(sources_client, monkeypatch):
             if headers == SHEET:
                 assert response.status_code == 200 and not response.content
                 assert response.headers['HX-Reswap'] == 'none'
-                assert json.loads(response.headers['HX-Trigger'])['rf:sourceschanged'] == {'kind': 'edit'}
+                assert json.loads(response.headers['HX-Trigger'])['rf:sourceschanged'] == {'kind': 'edit', 'id': uf_id}
             else:
                 assert response.status_code == (200 if headers else 303)
         response = await client.post(f'/sources/feeds/{uf_id}/edit', headers=SHEET, data={'feed_url': 'ftp://example.com/invalid', 'custom_title': 'Must not save'})

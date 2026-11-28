@@ -10,12 +10,11 @@ const select = (has = true) => '<select id="subscribe-folder-select"><option val
 test('sources folders: swaps preserve selection and keyboard focus', () => {
   const dom = new JSDOM('<body>' + tabs + select() + '<div id="feeds-list"></div></body>', { runScripts: 'outside-only', url: 'https://readfine.test/sources' });
   const w = dom.window, d = w.document;
-  let scrolls = 0, animations = 0, reduced = false;
+  let scrolls = 0, reduced = false;
+  const flashes = [];
   w.matchMedia = () => ({ matches: reduced });
   w.HTMLElement.prototype.scrollIntoView = () => { scrolls++; };
-  w.RFMotion = { tokens: { med: 300 }, reduced: () => reduced, animate: (row, options) => {
-    assert.equal(options.duration, 300); animations++; options.onComplete();
-  } };
+  w.RFMotion = { reduced: () => reduced, play: (name, row) => { flashes.push([name, row.id]); } };
   const xhr = {};
   const emit = (name, path = '/sources/folders/2/move') => d.dispatchEvent(new w.CustomEvent(name, { bubbles: true, detail: { xhr, requestConfig: { path }, target: d.getElementById('feeds-list') } }));
   try {
@@ -37,13 +36,15 @@ test('sources folders: swaps preserve selection and keyboard focus', () => {
       assert.equal(d.getElementById('tab-feeds').getAttribute('aria-pressed'), 'true');
     }
     assert.equal(scrolls, 2, 'script reinsertion must not duplicate listeners');
-    assert.equal(animations, 2);
+    // The moved folder's header row, once per move.
+    assert.deepEqual(flashes, [['flash', 'folder-header-2'], ['flash', 'folder-header-2']]);
     reduced = true;
     emit('htmx:beforeSwap');
     d.getElementById('subscribe-folder-select').outerHTML = select(false);
     emit('htmx:afterSwap'); emit('htmx:afterSettle');
     assert.equal(d.getElementById('subscribe-folder-select').value, '');
-    assert.equal(scrolls, 3); assert.equal(animations, 2);
+    assert.equal(scrolls, 3);
+    assert.equal(flashes.length, 3, 'under reduced motion the module still calls play: the layer decides');
     // Boost replaces the body, not the document listeners.
     d.body.innerHTML = tabs + '<div id="feeds-list"></div>';
     emit('htmx:afterSwap', '/sources');

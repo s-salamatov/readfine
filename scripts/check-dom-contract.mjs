@@ -417,8 +417,10 @@ function extractJs(text) {
       for (const s of selectorItems(v)) hits.push({ at: lit.at, ...s });
     }
   }
-  // htmx.ajax(..., { target: '#catchup-estimate' }): htmx resolves the selector.
-  for (const m of masked.matchAll(/\b(?:target|select|source)\s*:\s*(?=["'`])/g)) {
+  // htmx.ajax(..., { target: '#catchup-estimate' }): htmx resolves the selector. A
+  // selector: property (the registry of ui/motion-presets.js) is a selector whatever it
+  // starts with, 'dialog.drawer' too; the others also carry plain words.
+  for (const m of masked.matchAll(/(?:\b(target|select|source)\s*:\s*(?=["'`])|[{,]\s*selector\s*:\s*)/g)) {
     const at = m.index + m[0].length;
     let end = at;
     for (let depth = 0; end < code.length; end++) {
@@ -429,7 +431,7 @@ function extractJs(text) {
       else if ((c === ',' || c === ';' || c === '\n') && depth === 0) break;
     }
     for (const value of exprValues(code.slice(at, end), consts)) {
-      if (/^\s*[#.[]/.test(value)) for (const s of selectorItems(value)) hits.push({ at, ...s });
+      if (!m[1] || /^\s*[#.[]/.test(value)) for (const s of selectorItems(value)) hits.push({ at, ...s });
     }
   }
   // A test's own $('#settings') / $$('.row') helper around querySelector(All).

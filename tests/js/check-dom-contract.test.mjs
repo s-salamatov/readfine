@@ -84,3 +84,23 @@ test('contract: ids composed in templates verify, test-local fixtures are droppe
   // Without the template that renders it, the overlay id is reported, not silently kept.
   assert.deepEqual(verify(listed, kept, { rendered: [], code: code.slice(0, 2) }).unrendered, [{ item: 'shortcuts-modal-overlay', kind: 'id' }]);
 });
+
+test('dom contract: selector: values of a registry are extracted', () => {
+  const found = extract([{ path: APP, text: [
+    "var ID = '#reading-form';",
+    "var entries = [",
+    "  { selector: '#toaster', signal: 'child' },",
+    "  {",
+    "    // A comment before the property.",
+    "    selector: 'dialog.dialog, dialog.alert-dialog',",
+    "  },",
+    "  { signal: 'x', selector: '[data-rf-delete-key]' },",
+    "  { selector: ID + ' .rf-row' },",
+    "  { selector: 'body' },",
+    "];",
+    "htmx.ajax('GET', '/x', { target: 'closest .not-a-selector-item' });",
+  ].join('\n') }]);
+  assert.deepEqual(found.map((e) => e.kind + ' ' + e.item).sort(), [
+    'class alert-dialog', 'class dialog', 'class rf-row', 'data data-rf-delete-key', 'id reading-form', 'id toaster',
+  ]);
+});

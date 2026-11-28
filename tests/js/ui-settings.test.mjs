@@ -226,3 +226,36 @@ test('autosave: an older response never overrides a newer choice', async () => {
   assert.equal(sel.value, 'tiny');
   assert.ok(!toasts.some((t) => t.type === 'error'));
 });
+
+test('autosave: restoring a failed change dispatches rf:settingreverted with the field once, a success does not, a restore with nothing confirmed does not', async () => {
+  const run = async (body, pick, answer) => {
+    const { w, calls } = load(body);
+    const events = [];
+    w.document.addEventListener('rf:settingreverted', (e) => events.push({
+      onBody: e.target === w.document.body, bubbles: e.bubbles, field: e.detail.field,
+      // The control already shows the confirmed value when the event arrives.
+      value: w.document.querySelector(pick).value,
+    }));
+    answer(w, calls);
+    await tick();
+    return events;
+  };
+  const choose = (w, calls, status) => {
+    const sel = w.document.getElementById('s');
+    sel.value = 'compact';
+    change(w, sel);
+    calls[0].resolve(response({ status }));
+  };
+  assert.deepEqual(await run(SELECT, '#s', (w, calls) => choose(w, calls, 500)),
+    [{ onBody: true, bubbles: true, field: 'list_density_web', value: 'comfortable' }]);
+  assert.deepEqual(await run(SELECT, '#s', (w, calls) => choose(w, calls, 200)), []);
+  // A radio group the page rendered with nothing checked: nothing to go back to.
+  const none = '<input type="radio" name="theme" value="a" id="a" data-rf-autosave>' +
+    '<input type="radio" name="theme" value="b" data-rf-autosave>';
+  assert.deepEqual(await run(none, '#a', (w, calls) => {
+    const a = w.document.getElementById('a');
+    a.checked = true;
+    change(w, a);
+    calls[0].resolve(response({ status: 500, trigger: null }));
+  }), []);
+});

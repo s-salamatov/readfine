@@ -162,6 +162,26 @@ test('motion counters: a jump of more than one peaks higher, at most 8 pop at on
   assert.equal(pops(t).length, 1, 'room again');
 });
 
+test('motion counters: a re-estimate pops only the changed numbers of Catch me up, once each', async (tc) => {
+  const span = (name, text) => '<span id="catchup-estimate-' + name + '" data-motion-count>' + text + '</span>';
+  const estimate = (count, cost, model) => '<div><span>' + span('count', count) + ' articles</span></div>'
+    + '<div><span>Estimated cost: ' + span('cost', '~$' + cost) + ' (' + span('articles', count) + ' articles x ' + model + ')</span></div>';
+  const t = await load(tc, '<div id="catchup-estimate"><div>Select filters to see article count</div><div></div></div>');
+  const ask = async (html) => {
+    t.w.htmx.ajax('GET', '/htmx/catch-me-up/estimate', { target: '#catchup-estimate', swap: 'innerHTML' });
+    await t.reply(200, html);
+    const popped = t.calls.splice(0);
+    popped.forEach((c) => c.finish());
+    await wait();
+    return popped.map((c) => c.target.id.replace('catchup-estimate-', '') + ' ' + c.params.scale[1]).sort();
+  };
+
+  assert.deepEqual(await ask(estimate('10', '0.0100', 'gpt-4o')), [], 'a first sight never pops');
+  assert.deepEqual(await ask(estimate('11', '0.0125', 'gpt-4o')), ['articles 1.15', 'cost 1.25', 'count 1.15']);
+  assert.deepEqual(await ask(estimate('11', '0.0125', 'gpt-4.1')), [], 'the model name is no counter');
+  assert.deepEqual(await ask(estimate('11', '0.0126', 'gpt-4.1')), ['cost 1.15']);
+});
+
 test('motion wave: mark-all ripples over at most 12 visible unread dots, 15 ms apart, within 300 ms, without popping counters itself', async (tc) => {
   const row = (i, read, extra = '') => '<div class="article-row" data-is-read="' + read + '" ' + extra + '><span id="d' + i + '" class="rf-unread-dot"></span></div>';
   const t = await load(tc, '<div id="article-list">' + row(0, true) + row(1, false, 'hidden')

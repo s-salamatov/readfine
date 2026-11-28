@@ -238,6 +238,7 @@ test('motion css: the particle layer is fixed, ignores the pointer, sits at z 45
 
 test('motion css: the list heading count is inline-block, so that count-pop can scale it', () => {
   assert.deepEqual(declsFor(motionRules(), '[data-view-unread-count]', (r) => r.media.length === 0), { display: 'inline-block' });
+  assert.deepEqual(declsFor(motionRules(), '#catchup-estimate [data-motion-count]', (r) => r.media.length === 0), { display: 'inline-block' });
 });
 
 test('motion css: closing overlays stop catching the pointer at once and exit on tokens', () => {
@@ -360,4 +361,50 @@ test('motion tokens: new motion tokens exist, durations unchanged, the dead fold
   assert.ok(!input.includes('folder-just-moved'), '.folder-just-moved removed');
   assert.equal(declsFor(parseRules(input), '.row-just-saved').animation, 'row-just-saved 2s ease-out', '.row-just-saved kept');
   assert.ok(read('styles', 'motion.css').includes('.row-just-saved'), 'motion.css names the .row-just-saved exception');
+});
+
+// [ids, classes/attributes/pseudo-classes, elements] of a selector without functional
+// pseudo-classes, which none of these has.
+function specificity(selector) {
+  const count = (re) => (selector.match(re) ?? []).length;
+  return [count(/#[\w-]+/g), count(/\.[\w-]+|\[[^\]]*\]|(?<!:):[\w-]+/g), count(/(^|[\s>+~])[a-z][\w-]*/g)];
+}
+const outweighs = (a, b) => {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+};
+
+test('motion css: the indicator transition htmx injects is removed by a more specific rule in both modes, and the resting indicator stays hidden', () => {
+  const rules = motionRules();
+  const top = (r) => r.media.length === 0;
+  // The two selectors htmx 2.0.4 injects at the end of <head> with the transition.
+  const injected = ['.htmx-request .htmx-indicator', '.htmx-request.htmx-indicator'];
+  assert.ok(read('backend', 'app', 'static', 'js', 'htmx.min.js').includes('transition: opacity 200ms ease-in'));
+  for (const theirs of injected) {
+    const ours = `html ${theirs}`;
+    assert.deepEqual(declsFor(rules, ours, top), { transition: 'none' }, `${ours} outside every media query`);
+    assert.ok(outweighs(specificity(ours), specificity(theirs)), `${ours} outweighs ${theirs}`);
+  }
+  // htmx's own opacity: 0 keeps a resting indicator hidden: nothing of ours styles it.
+  for (const r of [...rules, ...inputRules()]) {
+    for (const sel of r.selectors.filter((s) => s.includes('.htmx-indicator'))) {
+      assert.ok(!('opacity' in r.declarations) && !('visibility' in r.declarations) && !('display' in r.declarations), sel);
+    }
+  }
+});
+
+test('motion css: confirm and attention rings run on tokens and colour tokens and are off under reduced motion', () => {
+  const rules = motionRules();
+  const top = (r) => r.media.length === 0;
+  const frame = (name, step) => declsFor(rules, step, (r) => r.media.at(-1) === `@keyframes ${name}`);
+  for (const [name, time, colour] of [
+    ['rf-confirm', '--t-med', '--rf-ok'],
+    ['rf-attention-ring', '--t-fast-max', '--destructive'],
+  ]) {
+    assert.deepEqual(declsFor(rules, `.${name}`, top), { animation: `${name} var(${time}) var(--rf-ease-out)` }, name);
+    // Paint only: the ring moves nothing around it.
+    assert.deepEqual(frame(name, 'from'), { 'box-shadow': `0 0 0 3px var(${colour})` }, name);
+    assert.deepEqual(frame(name, 'to'), { 'box-shadow': '0 0 0 3px transparent' }, name);
+    assert.deepEqual(declsFor(rules, `.${name}`, isReduced), { animation: 'none !important' }, name);
+  }
 });

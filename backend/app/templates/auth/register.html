@@ -9,7 +9,7 @@
         <h1 class="text-2xl font-semibold text-center mb-6">Readfine</h1>
 
         {% if error %}
-        {% call alert(variant="destructive", attrs={"class": "mb-4"}) %}
+        {% call alert(variant="destructive", attrs={"class": "mb-4", "data-motion": "attention"}) %}
             <p>{{ error }}</p>
             {% if email_taken %}
             <p>

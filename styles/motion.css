@@ -1,15 +1,20 @@
 /* Motion, the CSS half (motion design 2026-11-28, §6.3-§6.6, §6.11): the view-transition
    cap, the cross-document and in-document transitions, the particle layer, the exits of Basecoat's overlays retuned to our
-   tokens, closing overlays that stop catching the pointer at once, the colour flash and
-   the reduced-motion reset. The duration and easing tokens live in tokens.css. JS motion
+   tokens, closing overlays that stop catching the pointer at once, the colour flash, the
+   confirm and attention rings, the loading indicator and the reduced-motion reset. The duration and easing tokens live in tokens.css. JS motion
    goes through static/js/ui/motion.js (window.RFMotion: presets, presses, enter) and
-   ui/motion-presets.js (stage 2 and 3 presets), which follow the same budgets.
+   ui/motion-presets.js (stage 2 to 4 presets), which follow the same budgets.
 
    Stage 3 (§6.4.2, §6.5): an open dialog, palette or sheet leaves the property that
    panel-in moves out of its transition; a sheet closes natively (ui/dialog.js) and leaves
    on tokens; menus open with the overshoot curve; toast-in replaces Basecoat's toast
    keyframes; sidebar-sheet replaces the phone sidebar's transition; sidebar folds and the
    admin sidebar run on tokens.
+
+   Stage 4 (§6.3, §6.4.4): .rf-confirm (a saved change) and .rf-attention-ring (a
+   reverted one, a form error) are CSS-class presets of ui/motion.js, like .rf-flash; the
+   transition htmx injects for its loading indicators is removed, so busy-in owns their
+   fade, and without it they appear at once.
 
    Budgets: frequent actions within --t-fast-max, panels within --t-med-max, nothing past
    --t-slow. The one exception is input.css's .row-just-saved: a 2 s colour fade, no
@@ -104,6 +109,8 @@
 /* The unread count in a list heading is a span inside a line of text, and `scale` does
    nothing to an inline box: inline-block lets count-pop show. */
 [data-view-unread-count] { display: inline-block; }
+/* The same for the numbers of the Catch me up estimate (routers/web/app/catchup.py). */
+#catchup-estimate [data-motion-count] { display: inline-block; }
 
 /* A closing overlay stops catching the pointer at once: a click where a closing menu,
    dialog or toast still fades lands on what is below. */
@@ -186,6 +193,35 @@
   animation: rf-flash var(--t-slow) var(--rf-ease-out);
 }
 
+/* The rings: a saved change in --rf-ok, a reverted one or a form error in --destructive.
+   box-shadow paints around the element and moves nothing. */
+@keyframes rf-confirm {
+  from { box-shadow: 0 0 0 3px var(--rf-ok); }
+  to { box-shadow: 0 0 0 3px transparent; }
+}
+
+.rf-confirm {
+  animation: rf-confirm var(--t-med) var(--rf-ease-out);
+}
+
+@keyframes rf-attention-ring {
+  from { box-shadow: 0 0 0 3px var(--destructive); }
+  to { box-shadow: 0 0 0 3px transparent; }
+}
+
+.rf-attention-ring {
+  animation: rf-attention-ring var(--t-fast-max) var(--rf-ease-out);
+}
+
+/* htmx 2.0.4 injects, at the end of <head>, a 200 ms opacity transition on the indicators
+   of a running request. A CSS transition outranks a script animation, so busy-in could
+   never show: these selectors outweigh both of htmx's, in both motion modes. The resting
+   .htmx-indicator keeps htmx's opacity: 0. */
+html .htmx-request .htmx-indicator,
+html .htmx-request.htmx-indicator {
+  transition: none;
+}
+
 /* Reduced motion: everything is instant, View Transitions included. Transitions keep
    0.01 ms instead of none, because Basecoat waits for transitionend (the toaster removes
    a closed toast, a popover moves focus to [autofocus]), so no rule here sets
@@ -202,6 +238,11 @@
   .rf-flash {
     animation: none !important;
     transition: none !important;
+  }
+
+  .rf-confirm,
+  .rf-attention-ring {
+    animation: none !important;
   }
 
   [data-motion] {

@@ -69,36 +69,31 @@ function afterSwap(w, target) {
   w.document.dispatchEvent(new w.CustomEvent('htmx:afterSwap', { detail: { target } }));
 }
 
-test('motion: reduced motion sets end state instantly and never calls anime.animate', async () => {
-  const { w, anime, source } = load({ reduced: true, body: '<div id="a"></div>' });
+test('motion: the legacy JS-engine path is gone; spring is a no-op under reduced motion and without anime', () => {
+  const { w, anime, source } = load({ reduced: true });
   // CSP: no eval, no Function constructor, no inline handler strings.
   assert.doesNotMatch(source, /\beval\s*\(|new\s+Function\b|\bon[a-z]+\s*=\s*["']/);
   assert.equal(w.RFMotion.reduced(), true);
-
-  const el = w.document.getElementById('a');
-  let completed = 0;
-  const params = { opacity: [0, 1], y: { from: 12, to: 0 }, duration: 300, delay: 50, onComplete: () => completed++ };
-  const result = w.RFMotion.animate(el, params);
-  assert.equal(anime.calls.animate.length, 0, 'anime.animate is never called');
-  assert.equal(anime.calls.set.length, 1);
-  assert.deepEqual({ ...anime.calls.set[0].props }, { opacity: 1, y: 0 }, 'end state only, no timing keys');
-  assert.ok(anime.calls.set[0].props !== params, 'set gets a copy');
-  assert.equal(completed, 1, 'onComplete runs once');
-  assert.equal(await result, undefined, 'the result settles under await');
-
-  // stagger and spring are no-ops, and anime is not consulted.
-  assert.equal(typeof w.RFMotion.stagger(40), 'function');
-  assert.equal(w.RFMotion.stagger(40)(el, 3), 0);
-  assert.equal(anime.calls.stagger.length, 0);
+  assert.equal(w.RFMotion.animate, undefined);
+  assert.equal(w.RFMotion.stagger, undefined);
   assert.equal(w.RFMotion.spring({ bounce: 0.3 }), undefined);
-  assert.equal(anime.calls.spring.length, 0);
+  assert.equal(anime.calls.spring.length, 0, 'anime is not consulted');
+  assert.deepEqual(Object.keys(w.RFMotion.tokens), ['fast', 'fastMax', 'med', 'medMax', 'slow']);
+  assert.equal(load({ anime: null }).w.RFMotion.spring({ bounce: 0.3 }), undefined);
+  assert.deepEqual({ ...w.RFMotion.tokens }, { fast: 125, fastMax: 165, med: 300, medMax: 400, slow: 700 });
 
-  // Without anime at all, the end state goes straight onto the element's style.
-  const bare = load({ reduced: false, anime: null, body: '<div id="b"></div>' });
-  const b = bare.w.document.getElementById('b');
-  await bare.w.RFMotion.animate(b, { opacity: [0, 1], y: [8, 0], scale: [0.9, 1] });
-  assert.equal(b.style.opacity, '1');
-  assert.equal(b.style.transform, 'translateY(0px) scale(1)');
+  // Values come from the CSS variables; the minifier may write them in seconds.
+  const vars = { '--t-fast': ' 100ms', '--t-fast-max': '.15s', '--t-med': '250ms', '--t-med-max': 'junk', '--t-slow': '.5s' };
+  const parsed = load({
+    setup(win) {
+      const real = win.getComputedStyle.bind(win);
+      win.getComputedStyle = (el, pseudo) => {
+        const cs = real(el, pseudo);
+        return { getPropertyValue: (name) => (name in vars ? vars[name] : cs.getPropertyValue(name)) };
+      };
+    },
+  });
+  assert.deepEqual({ ...parsed.w.RFMotion.tokens }, { fast: 100, fastMax: 150, med: 250, medMax: 400, slow: 500 });
 });
 
 test('motion: enter(root) plays each element once; motion.js alone plays nothing on afterSwap', () => {
@@ -184,80 +179,4 @@ test('motion: transition without opts keeps the old contract through the wrapper
   await reduced.w.RFMotion.transition(() => ranReduced++).finished;
   assert.equal(calledApi, 0);
   assert.equal(ranReduced, 1);
-});
-
-test('motion: durations are capped at --t-slow', () => {
-  const defaults = load();
-  assert.deepEqual({ ...defaults.w.RFMotion.tokens }, { fast: 125, fastMax: 165, med: 300, medMax: 400, slow: 700 });
-
-  // Values come from the CSS variables; the minifier may write them in seconds.
-  const vars = { '--t-fast': ' 100ms', '--t-fast-max': '.15s', '--t-med': '250ms', '--t-med-max': 'junk', '--t-slow': '.5s' };
-  const { w, anime } = load({
-    setup(win) {
-      const real = win.getComputedStyle.bind(win);
-      win.getComputedStyle = (el, pseudo) => {
-        const cs = real(el, pseudo);
-        return { getPropertyValue: (name) => (name in vars ? vars[name] : cs.getPropertyValue(name)) };
-      };
-    },
-    body: '<div id="a"></div>',
-  });
-  assert.deepEqual({ ...w.RFMotion.tokens }, { fast: 100, fastMax: 150, med: 250, medMax: 400, slow: 500 });
-
-  const el = w.document.getElementById('a');
-  w.RFMotion.animate(el, { opacity: [0, 1], duration: 5000 });
-  w.RFMotion.animate(el, { opacity: [0, 1] });
-  w.RFMotion.animate(el, { opacity: { to: 1, duration: 9000 }, duration: 200 });
-  w.RFMotion.animate(el, { opacity: 1, duration: () => 4000 });
-  const p = anime.calls.animate.map((c) => c.params);
-  assert.equal(p[0].duration, 500, 'an explicit long duration is capped');
-  assert.equal(p[1].duration, 250, 'a missing duration defaults to --t-med, not anime\'s 1000');
-  assert.equal(p[2].duration, 200);
-  assert.equal(p[2].opacity.duration, 500, 'per-property durations are capped');
-  assert.equal(p[3].duration(el, 0, 1), 500, 'function durations are capped');
-});
-
-test('motion: cap limits delay and keyframe durations', () => {
-  // Every timing key is capped so that the animation ends by --t-slow (700 by
-  // default): delay + duration + endDelay, and delay + the keyframes' delays and
-  // durations, never exceed it. Keys the caller did not pass stay absent.
-  const { w, anime } = load({ body: '<div id="a"></div><div id="b"></div>' });
-  const slow = w.RFMotion.tokens.slow;
-  const el = w.document.getElementById('a');
-  const num = (v, ...args) => (typeof v === 'function' ? v(...args) : v || 0);
-  const end = (p, ...args) => num(p.delay, ...args) + num(p.duration, ...args) + num(p.endDelay, ...args);
-
-  w.RFMotion.animate(el, { opacity: [0, 1], delay: 5000, duration: 300 });
-  w.RFMotion.animate(el, { opacity: [0, 1], delay: 200, duration: 300, endDelay: 4000 });
-  w.RFMotion.animate(el, { opacity: [0, 1], delay: () => 5000, duration: () => 300 });
-  const keyframes = [{ opacity: 0, duration: 4000 }, { opacity: 1, duration: 200, delay: 100 }];
-  w.RFMotion.animate(el, { keyframes, delay: 100 });
-  w.RFMotion.animate(el, { keyframes: { '0%': { opacity: 0, duration: 4000 }, '100%': { opacity: 1 } } });
-  w.RFMotion.animate(el, { opacity: [{ to: 0, duration: 4000 }, { to: 1, duration: 4000 }], x: [0, 10] });
-  w.RFMotion.animate(el, { opacity: { to: 1, delay: 5000 }, duration: 300 });
-  const p = anime.calls.animate.map((c) => c.params);
-
-  assert.equal(p[0].duration, 300, 'a duration within the budget is kept');
-  assert.ok(end(p[0]) <= slow, 'a 5000 ms delay ends by --t-slow: ' + end(p[0]));
-  assert.equal(p[0].delay, slow - 300);
-  assert.ok(end(p[1]) <= slow && p[1].delay === 200 && p[1].duration === 300, 'endDelay is capped');
-  assert.ok(end(p[2], el, 0, 1) <= slow, 'function-valued delay and duration are capped together');
-  assert.equal(p[2].duration(el, 0, 1), 300);
-
-  const kfEnd = p[3].delay + p[3].keyframes.reduce((s, k) => s + (k.delay || 0) + (k.duration || 0), 0);
-  assert.ok(kfEnd <= slow, 'array keyframes end by --t-slow: ' + kfEnd);
-  assert.ok(p[3].keyframes[0].duration > p[3].keyframes[1].duration, 'keyframes keep their proportions');
-  assert.equal(keyframes[0].duration, 4000, 'the caller\'s keyframes are not mutated');
-  assert.ok(p[4].keyframes['0%'].duration <= slow, 'object keyframes are capped');
-  assert.equal(p[4].keyframes['100%'].duration, undefined);
-  const propEnd = p[5].opacity.reduce((s, k) => s + k.duration, 0);
-  assert.ok(propEnd <= slow, 'property keyframes end by --t-slow: ' + propEnd);
-  assert.deepEqual([...p[5].x], [0, 10], 'plain value arrays are untouched');
-  assert.ok(p[6].opacity.delay + p[6].duration <= slow, 'a per-property delay is capped');
-
-  // A stagger delay is capped per target, so long lists do not run past --t-slow.
-  w.RFMotion.animate(w.document.querySelectorAll('div'), { opacity: [0, 1], duration: 300, delay: (t, i) => i * 1000 });
-  const staggered = anime.calls.animate[7].params;
-  assert.equal(staggered.delay(el, 0, 2), 0);
-  assert.equal(staggered.delay(el, 1, 2), slow - 300);
 });
