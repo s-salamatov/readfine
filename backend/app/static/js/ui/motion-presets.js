@@ -1,6 +1,6 @@
 // The second file of the motion layer (design:
-// docs/arh-w-dev/designs/2026-11-28-motion-design.md, §6.1): the stage 2 presets and
-// their wiring. A classic script, loaded deferred right after ui/motion.js.
+// docs/arh-w-dev/designs/2026-11-28-motion-design.md, §6.1): the presets of stages 2
+// and 3 and their wiring. A classic script, loaded deferred right after ui/motion.js.
 //
 // It talks to the core only through RFMotion.play, definePreset, reduced, tokens and
 // springEase and through the layer-internal bridge RFMotion._layer { REST, vtSwap, claim }. All engine
@@ -15,6 +15,7 @@
 //   counters, wave, AI            §6.4.1 (8), §6.4.4, §6.4.6
 //   article                       §6.4.1 (article target), §6.4.4 (j/k)
 //   swipe                         §6.4.5
+//   overlays and reveals          §6.4.2, §6.5, §6.7
 (function () {
   'use strict';
   var M = window.RFMotion;
@@ -32,7 +33,8 @@
   //   onSettled(fn)     fn(event) on every htmx:afterSettle (once per settled element);
   //   onReleased(fn)    fn(holder) when a response (holder: its requestConfig) or an
   //                     observer batch is over;
-  //   onMutations(fn)   fn(records, added) for every batch of the one body observer.
+  //   onMutations(fn)   fn(records, added) for every batch of the one body observer;
+  //   onStart(fn)       fn() once, when that observer starts watching (at once if it has).
 
   var DONE = 'data-motion-done';
   var SKIP = '[data-motion-skip]';
@@ -51,6 +53,7 @@
   var settledHooks = [];
   var releasedHooks = [];
   var mutationHooks = [];
+  var startHooks = [];
 
   function rethrow(e) { setTimeout(function () { throw e; }); }
 
@@ -64,6 +67,7 @@
   function onSettled(fn) { settledHooks.push(fn); }
   function onReleased(fn) { releasedHooks.push(fn); }
   function onMutations(fn) { mutationHooks.push(fn); }
+  function onStart(fn) { if (observer) fn(); else startHooks.push(fn); }
 
   // Before the next paint; the timer covers a tab that renders no frames.
   function nextFrame(fn) {
@@ -389,6 +393,7 @@
       childList: true, subtree: true, attributes: true,
       attributeFilter: ['hidden', 'class', 'aria-hidden', 'open'], attributeOldValue: true,
     });
+    each(startHooks);
   }
 
   // Nothing plays on first paint: watching starts once the DOMContentLoaded work is done.
@@ -1095,5 +1100,307 @@
     if (!row || !row.querySelector || (dir !== 'right' && dir !== 'left')) return;
     var icon = row.querySelector(dir === 'right' ? '[data-star-btn]' : '.rf-unread-dot');
     if (icon) M.play('swipe-commit', icon);
+  });
+
+  // === overlays and reveals (s3-T1) =============================================
+  //
+  // What opens, becomes visible or is built by a module, bound by selector: the overlay
+  // macros are part of the offline snapshot and get no data-motion (§6.7), and no module
+  // calls the layer. State changes first; closing is CSS (§6.4.2), the phone sidebar
+  // aside. Nothing here marks or writes an element, so every reveal plays again.
+
+  var PANEL_FROM = {
+    scale: { scale: [0.95, L.REST] },
+    right: { translate: ['100% 0px', L.REST] },
+    left: { translate: ['-100% 0px', L.REST] },
+    bottom: { translate: ['0px 100%', L.REST] },
+    top: { translate: ['0px -100%', L.REST] },
+  };
+  var MENU_ITEMS = ['menuitem', 'menuitemradio', 'menuitemcheckbox'].map(function (role) {
+    return '[role=' + role + ']:not([aria-hidden=true])';
+  }).join(', ');
+  var MENU_CASCADE = 8;
+  var MENU_STEP = 12;
+  var DETAILS_CASCADE = 10;
+
+  // opts.from: 'scale' (a dialog) or the edge a sheet comes from.
+  M.definePreset('panel-in', {
+    keys: ['translate', 'scale'], budget: M.tokens.medMax,
+    build: function (t, opts) {
+      var from = PANEL_FROM[opts.from] || PANEL_FROM.scale;
+      var frames = from.scale ? { scale: from.scale.slice() } : { translate: from.translate.slice() };
+      return [springStep(t, frames, 'panel', M.tokens.medMax)];
+    },
+  });
+
+  // opts.items: the entries to bring in, else the menu items of the target.
+  M.definePreset('menu-in', {
+    keys: ['opacity', 'translate'], budget: 220,
+    build: function (t, opts) {
+      var items = opts.items || t.querySelectorAll(MENU_ITEMS);
+      return Array.prototype.filter.call(items, inView).slice(0, MENU_CASCADE).map(function (item, i) {
+        return {
+          target: item, duration: M.tokens.fast, delay: i * MENU_STEP,
+          frames: { opacity: [0, L.REST], translate: ['0px -4px', L.REST] },
+        };
+      });
+    },
+  });
+
+  M.definePreset('toast-in', {
+    keys: ['translate', 'scale'], budget: M.tokens.medMax,
+    build: function (t) {
+      return [springStep(t, { translate: ['0px 100%', L.REST], scale: [0.96, L.REST] }, 'panel', M.tokens.medMax)];
+    },
+  });
+
+  // The phone sidebar, opts.open its new state; opts.backdrop fades in with the opening.
+  // CSS hides a closed sheet at once (and gives it no pointer), so the way out holds
+  // visibility until it ends: the one exception to rule 3 (§6.5).
+  M.definePreset('sidebar-sheet', {
+    keys: ['transform', 'visibility', 'opacity'], exception: 'visibility', budget: M.tokens.medMax,
+    build: function (t, opts) {
+      if (opts.open === false) {
+        var ease = window.getComputedStyle(document.documentElement).getPropertyValue('--rf-ease-in').trim();
+        return [{
+          target: t, duration: M.tokens.fastMax, ease: ease || 'cubic-bezier(0.4, 0, 1, 1)',
+          frames: { transform: ['translateX(0px)', L.REST], visibility: ['visible', 'visible'] },
+        }];
+      }
+      var steps = [springStep(t, { transform: ['translateX(-100%)', L.REST] }, 'panel', M.tokens.medMax)];
+      var backdrop = opts.backdrop;
+      if (backdrop && backdrop.isConnected) {
+        steps.push({ target: backdrop, frames: { opacity: [0, L.REST] }, duration: M.tokens.fastMax });
+      }
+      return steps;
+    },
+  });
+
+  function playable(el) { return !!el && !el.closest(SKIP) && rendered(el); }
+
+  // An opened overlay brings its panel in wherever it is.
+  function panelIn(panel, from) {
+    if (playable(panel)) M.play('panel-in', panel, { from: from });
+  }
+
+  // Everything else only where it is seen.
+  function reveal(name, el, opts) {
+    if (playable(el) && inView(el)) M.play(name, el, opts);
+  }
+
+  function popButton(action) {
+    return function (row) { reveal('pop', row.querySelector('[data-action="' + action + '"]')); };
+  }
+
+  function fadeShort(el) { reveal('fade-up-short', el); }
+
+  // signal -> the attribute it watches and whether its value before the batch makes this
+  // a reveal. 'child' (new element children) and 'text' watch childList records.
+  var SIGNALS = {
+    open: { attribute: 'open', test: REVEAL.open },
+    'class': { attribute: 'class', test: REVEAL['class'] },
+    touch: {
+      attribute: 'class',
+      test: function (el, old) {
+        return !/(^|\s)touch-active(\s|$)/.test(old || '') && el.classList.contains('touch-active');
+      },
+    },
+    'aria-hidden': { attribute: 'aria-hidden', test: REVEAL['aria-hidden'] },
+    hidden: { attribute: 'hidden', test: REVEAL.hidden },
+    child: null,
+    text: null,
+  };
+
+  // The new children a 'child' entry answered: moving one later is not an entrance.
+  function take(name, node, opts) {
+    if (!playable(node)) return;
+    handled.add(node);
+    M.play(name, node, opts);
+  }
+
+  // play(element, change): change is the batch's childList summary of that element
+  // ({ added, removed, isNew(el) }), for 'child' and 'text' only.
+  var REGISTRY = Object.freeze([
+    {
+      selector: 'dialog.dialog, dialog.alert-dialog, dialog.command-dialog', signal: 'open',
+      play: function (el) { panelIn(el.firstElementChild, 'scale'); },
+    },
+    {
+      selector: 'dialog.drawer', signal: 'open',
+      play: function (el) { panelIn(el.firstElementChild, el.getAttribute('data-side') || 'bottom'); },
+    },
+    {
+      selector: '#search-modal-overlay', signal: 'class',
+      play: function () { panelIn(document.getElementById('search-modal-content'), 'scale'); },
+    },
+    {
+      selector: '#feedback-modal-overlay', signal: 'class',
+      play: function (el) { panelIn(el.lastElementChild, 'scale'); },
+    },
+    { selector: '#label-picker', signal: 'class', play: function (el) { reveal('pop', el); } },
+    {
+      selector: '#detail-share-picker', signal: 'class',
+      play: function (el) { reveal('menu-in', el, { items: el.querySelectorAll('button') }); },
+    },
+    {
+      selector: '[data-popover]', signal: 'aria-hidden',
+      play: function (el) { reveal('menu-in', el.querySelector('[role=menu]')); },
+    },
+    { selector: '[role=tabpanel]', signal: 'hidden', play: fadeShort },
+    {
+      // Undo, or a failed send putting the row back: the layer cannot tell them apart.
+      selector: '[data-rf-delete-key]', signal: 'hidden',
+      play: function (el) { reveal('fade-up', el); reveal('flash', el); },
+    },
+    { selector: '[data-rf-pending-empty], [data-rf-pending-sep]', signal: 'hidden', play: fadeShort },
+    { selector: '.mark-read-row', signal: 'touch', play: popButton('mark-read') },
+    { selector: '.feed-nav-row', signal: 'touch', play: popButton('feed-refresh') },
+    {
+      selector: '#toaster', signal: 'child',
+      play: function (el, change) {
+        change.added.forEach(function (n) {
+          if (n.matches('.toast')) take('toast-in', n);
+        });
+      },
+    },
+    {
+      selector: '#toaster .toast > .toast-content > section > h2', signal: 'text',
+      play: function (el, change) {
+        if (!change.isNew(el.closest('.toast')) && playable(el)) M.play('fade-up-short', el);
+      },
+    },
+    {
+      selector: '#rf-palette-results', signal: 'child',
+      play: function (el, change) {
+        var items = [];
+        change.added.forEach(function (n) {
+          if (n.closest(SKIP)) return;
+          if (n.matches('[role=menuitem]')) items.push(n);
+          items.push.apply(items, n.querySelectorAll('[role=menuitem]'));
+        });
+        if (items.length && playable(el)) M.play('list-enter', el, { items: items, max: 6, step: 15 });
+      },
+    },
+    {
+      // page.js writes the banner anew on every count; only an empty slot being filled enters.
+      selector: '[data-rf-slot="offline-banner"]', signal: 'child',
+      play: function (el, change) {
+        if (change.removed) return;
+        change.added.forEach(function (n) { take('fade-up', n, { dy: -8 }); });
+      },
+    },
+    {
+      // The panel, not the scrim.
+      selector: 'body', signal: 'child',
+      play: function (el, change) {
+        change.added.forEach(function (n) {
+          var panel = n.matches('[data-rf-logout-dialog], [data-rf-logout-busy]') && n.firstElementChild;
+          if (panel && playable(panel)) M.play('pop', panel);
+        });
+      },
+    },
+  ].map(Object.freeze));
+
+  // One selector per watched attribute and one for childList, so that an element nothing
+  // is registered for costs one matches() per record (§6.10).
+  var watched = {}; // attribute name, or 'childList' -> { selector, entries }
+  REGISTRY.forEach(function (entry) {
+    var key = SIGNALS[entry.signal] ? SIGNALS[entry.signal].attribute : 'childList';
+    var group = watched[key] || (watched[key] = { selector: '', entries: [] });
+    group.selector += (group.selector ? ', ' : '') + entry.selector;
+    group.entries.push(entry);
+  });
+
+  // Is el, or something around it, a node of this batch? Its changes are part of building
+  // it (pending.js hides and shows parts of swapped-in content), not a reveal.
+  function within(added, el) {
+    for (var n = el; n; n = n.parentElement) if (added.has(n)) return true;
+    return false;
+  }
+
+  function matching(records, added) {
+    var attributes = new Map(); // element -> { attribute: its value before the batch }
+    var children = new Map(); // element -> { added: [], removed }
+    records.forEach(function (r) {
+      var el = r.target;
+      var group = watched[r.type === 'childList' ? 'childList' : r.attributeName];
+      if (!group || el.nodeType !== 1 || !el.matches(group.selector)) return;
+      if (r.type === 'attributes') {
+        if (!attributes.has(el)) attributes.set(el, {});
+        var seen = attributes.get(el);
+        if (!(r.attributeName in seen)) seen[r.attributeName] = r.oldValue;
+        return;
+      }
+      var change = children.get(el);
+      if (!change) {
+        change = { added: [], removed: false, isNew: function (n) { return within(added, n); } };
+        children.set(el, change);
+      }
+      Array.prototype.forEach.call(r.addedNodes, function (n) {
+        if (n.nodeType === 1 && n.parentNode === el && !handled.has(n) && change.added.indexOf(n) === -1) {
+          change.added.push(n);
+        }
+      });
+      if (Array.prototype.some.call(r.removedNodes, function (n) { return n.nodeType === 1; })) change.removed = true;
+    });
+    return { attributes: attributes, children: children };
+  }
+
+  onMutations(function (records, added) {
+    var found = matching(records, added);
+    found.attributes.forEach(function (seen, el) {
+      // A data-motion of its own is the entrances' business.
+      if (!el.isConnected || replacingHas(el.id) || el.closest(SKIP) || entranceOf(el)) return;
+      Object.keys(seen).forEach(function (attribute) {
+        watched[attribute].entries.forEach(function (entry) {
+          if (!SIGNALS[entry.signal].test(el, seen[attribute]) || !el.matches(entry.selector)) return;
+          // A dialog swapped in and opened in one task has opened all the same.
+          if (entry.signal !== 'open' && within(added, el)) return;
+          entry.play(el);
+        });
+      });
+    });
+    found.children.forEach(function (change, el) {
+      if (!el.isConnected) return;
+      watched.childList.entries.forEach(function (entry) {
+        if (el.matches(entry.selector)) entry.play(el, change);
+      });
+    });
+  });
+
+  // <details>: toggle does not bubble, and dialogs and popovers fire it too. Not before
+  // the observer watches. One open from the start also fires toggle, possibly later than
+  // that: its first one, while still open, plays nothing. Closing is instant.
+  var painted = new WeakSet(); // <details> open when the watching started
+
+  onStart(function () {
+    Array.prototype.forEach.call(document.querySelectorAll('details[open]'), function (el) { painted.add(el); });
+  });
+
+  document.addEventListener('toggle', function (e) {
+    var el = e.target;
+    if (!observer || !el || el.tagName !== 'DETAILS' || painted.delete(el) || !el.open) return;
+    var after = false;
+    Array.prototype.filter.call(el.children, function (child) {
+      if (after) return playable(child) && inView(child);
+      after = child.tagName === 'SUMMARY';
+      return false;
+    }).slice(0, DETAILS_CASCADE).forEach(function (child) { M.play('fade-up-short', child); });
+  }, true);
+
+  // The phone sidebar: html.mobile-sidebar-open, in the one mode where it is a sheet. The
+  // full-screen classes beside it are shown by the View Transition (§6.6.1).
+  var SHEET_OPEN = /(^|\s)mobile-sidebar-open(\s|$)/;
+  var SHEET_MODE = 'html[data-bucket="small"][data-sidebar-mode="hideable-up"]';
+
+  onStart(function () {
+    var root = document.documentElement;
+    new window.MutationObserver(function (records) {
+      var open = root.classList.contains('mobile-sidebar-open');
+      if (open === SHEET_OPEN.test(records[0].oldValue || '') || !root.matches(SHEET_MODE)) return;
+      var sheet = document.getElementById('sidebar');
+      if (!playable(sheet)) return;
+      M.play('sidebar-sheet', sheet, { open: open, backdrop: document.getElementById('mobile-sidebar-backdrop') });
+    }).observe(root, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
   });
 })();

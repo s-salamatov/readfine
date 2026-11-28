@@ -11,7 +11,7 @@
   {{ alert(text=success, variant="success", live=true, attrs={"class": "mb-3"}) }}
   {% endif %}
   {% if labels %}
-    <ul class="space-y-2">
+    <ul class="space-y-2" data-motion-flip>
       {% for label in labels %}
       <li class="bg-card border border-border rounded-md" data-rf-delete-key="label:{{ label.id }}">
         <!-- Compact row -->

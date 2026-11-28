@@ -367,3 +367,150 @@ test('sidebar: the mobile overlay moves focus in and makes the page inert', asyn
   assert.equal(main.hasAttribute('inert'), false);
   assert.deepEqual(errors, []);
 });
+
+// --- sheets close natively; the late close event (motion s3-T3) ---
+//
+// Basecoat's drawer.min.js replaces a sheet's close() with a wrapper that sets
+// data-closing and waits for the panel's CSS transition before it really closes, which
+// holds the page behind a closing sheet. These tests run the real basecoat.min.js and
+// drawer.min.js: the panel carries a transition-duration and matchMedia says motion is
+// not reduced, so the wrapper takes its delayed path (jsdom would otherwise close at once).
+const SHEET = '<button id="sheet-opener" type="button" data-rf-open="sheet">Open</button>'
+  + '<dialog id="sheet" class="drawer" data-side="right"><div style="transition-duration: 0.5s">'
+  + '<h2>Sheet</h2><button id="sheet-close" type="button" data-rf-close>Close</button></div></dialog>';
+
+// order: 'dialog-first' initialises Basecoat after dialog.js listens (the
+// basecoat:initialized path); 'basecoat-first' before dialog.js runs (the path at load).
+function loadSheets(body, order = 'dialog-first') {
+  const dom = new JSDOM('<!doctype html><html><head></head><body><button id="other" type="button">Other</button>' + body + '</body></html>', {
+    runScripts: 'dangerously',
+    url: 'https://readfine.test/',
+    beforeParse: polyfillDialog,
+  });
+  const w = dom.window;
+  const logged = [];
+  for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
+    w.console[level] = (...args) => logged.push([level, ...args]);
+  }
+  const errors = [];
+  w.addEventListener('error', (e) => errors.push(e.error || e.message));
+  w.matchMedia = (media) => ({ media, matches: false, addEventListener() {}, removeEventListener() {} });
+  const basecoat = () => {
+    runScript(w, path.join(BASECOAT_DIR, 'basecoat.min.js'));
+    runScript(w, path.join(BASECOAT_DIR, 'drawer.min.js'));
+    w.basecoat.initAll();
+  };
+  if (order === 'basecoat-first') basecoat();
+  runScript(w, DIALOG_JS);
+  if (order === 'dialog-first') basecoat();
+  return { w, d: w.document, logged, errors };
+}
+
+function closes(dialog) {
+  const seen = { count: 0 };
+  dialog.addEventListener('close', () => { seen.count += 1; });
+  return seen;
+}
+
+const isNative = (w, dialog) => Object.hasOwn(dialog, 'close') && dialog.close === w.HTMLDialogElement.prototype.close;
+
+test('dialog: after basecoat:initialized a sheet closes natively at once by close(), data-rf-close, Escape and the backdrop', () => {
+  const { w, d, logged, errors } = loadSheets(SHEET);
+  const sheet = d.getElementById('sheet');
+  const opener = d.getElementById('sheet-opener');
+  assert.equal(sheet.dataset.drawerInitialized, 'true', 'the real Basecoat drawer ran');
+  const seen = closes(sheet);
+  const send = (type) => {
+    const ev = new w.Event(type, { bubbles: true, cancelable: true });
+    sheet.dispatchEvent(ev);
+    return ev;
+  };
+  const ways = {
+    'close()': () => sheet.close(),
+    'data-rf-close': () => click(w, d.getElementById('sheet-close')),
+    Escape: () => assert.equal(send('cancel').defaultPrevented, true, 'Basecoat takes the cancel and calls close()'),
+    backdrop: () => { send('pointerdown'); send('pointerup'); },
+  };
+  let expected = 0;
+  for (const [name, close] of Object.entries(ways)) {
+    opener.focus();
+    click(w, opener);
+    assert.equal(sheet.open, true, name + ': open');
+    d.getElementById('other').focus();
+    close();
+    expected += 1;
+    // Same task: no data-closing, no timer.
+    assert.equal(sheet.open, false, name + ': closed at once');
+    assert.equal(sheet.hasAttribute('data-closing'), false, name);
+    assert.equal(sheet.dataset.closing, undefined, name);
+    assert.equal(seen.count, expected, name + ': close fired');
+    assert.equal(d.activeElement, opener, name + ': focus is back on the opener');
+  }
+  assert.equal(isNative(w, sheet), true);
+  assert.deepEqual(logged, []);
+  assert.deepEqual(errors, []);
+});
+
+// The mirror of the palette's case: a browser queues the close event, and it can arrive
+// after the dialog has been opened again.
+test('dialog: a late close event of the previous opening leaves the reopened dialog and its opener alone; the real close returns focus', () => {
+  const { w, errors } = load(
+    '<button id="first" type="button" data-rf-open="dlg">First</button>'
+    + '<button id="second" type="button" data-rf-open="dlg">Second</button>'
+    + '<button id="other" type="button">Other</button>'
+    + '<dialog id="dlg" class="dialog"><div><input id="field"></div></dialog>',
+  );
+  const d = w.document;
+  const dlg = d.getElementById('dlg');
+  // Closes without the event, which the test delivers itself.
+  dlg.close = function () { this.removeAttribute('open'); };
+  const event = () => dlg.dispatchEvent(new w.Event('close'));
+
+  click(w, d.getElementById('first'));
+  dlg.close();
+  click(w, d.getElementById('second'));
+  d.getElementById('field').focus();
+  event();
+  assert.equal(d.activeElement, d.getElementById('field'), 'focus stays inside the reopened dialog');
+
+  d.getElementById('other').focus();
+  dlg.close();
+  event();
+  assert.equal(d.activeElement, d.getElementById('second'), 'the real close returns focus to the second opener');
+
+  d.getElementById('other').focus();
+  event();
+  assert.equal(d.activeElement, d.getElementById('other'), 'once per opening');
+  assert.deepEqual(errors, []);
+});
+
+test('dialog: a sheet Basecoat initialises again gets the native close again, and plain dialogs keep theirs', () => {
+  // Initialised before dialog.js ran: handled at load.
+  const { w, d, logged, errors } = loadSheets(
+    SHEET + '<dialog id="plain" class="dialog"><div>Body</div></dialog>', 'basecoat-first');
+  const sheet = d.getElementById('sheet');
+  const plain = d.getElementById('plain');
+  assert.equal(isNative(w, sheet), true, 'a sheet already initialised at load');
+  assert.equal(Object.hasOwn(plain, 'close'), false);
+
+  sheet._destroy();
+  delete sheet.dataset.drawerInitialized;
+  let initialised = 0;
+  sheet.addEventListener('basecoat:initialized', () => {
+    initialised += 1;
+    assert.equal(sheet.dataset.drawerInitialized, 'true');
+  });
+  w.basecoat.initAll();
+  assert.equal(initialised, 1, 'Basecoat wrapped it again');
+  assert.equal(isNative(w, sheet), true, 'and it is native again');
+  click(w, d.getElementById('sheet-opener'));
+  sheet.close();
+  assert.equal(sheet.open, false);
+  assert.equal(sheet.hasAttribute('data-closing'), false);
+
+  // basecoat:initialized from anything else changes no close().
+  plain.dispatchEvent(new w.CustomEvent('basecoat:initialized'));
+  assert.equal(Object.hasOwn(plain, 'close'), false, 'a plain dialog keeps its own');
+  assert.deepEqual(logged, []);
+  assert.deepEqual(errors, []);
+});

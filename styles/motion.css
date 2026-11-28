@@ -3,7 +3,12 @@
    tokens, closing overlays that stop catching the pointer at once, the colour flash and
    the reduced-motion reset. The duration and easing tokens live in tokens.css. JS motion
    goes through static/js/ui/motion.js (window.RFMotion: presets, presses, enter) and
-   ui/motion-presets.js (stage 2 presets), which follow the same budgets.
+   ui/motion-presets.js (stage 2 and 3 presets), which follow the same budgets.
+
+   Stage 3 (§6.4.2, §6.5): an open dialog, palette or sheet leaves the property that
+   panel-in moves out of its transition; a sheet closes natively (ui/dialog.js) and leaves
+   on tokens; menus open with the overshoot curve; toast-in replaces Basecoat's toast
+   keyframes; sidebar folds and the admin sidebar run on tokens.
 
    Budgets: frequent actions within --t-fast-max, panels within --t-med-max, nothing past
    --t-slow. The one exception is input.css's .row-just-saved: a 2 s colour fade, no
@@ -123,6 +128,44 @@
    on transitionend. */
 .toaster .toast[aria-hidden='true'] {
   transition-duration: var(--t-fast-max);
+}
+
+/* A sheet closes natively (ui/dialog.js), so it leaves the same way: it stays displayed
+   for its transition (Basecoat's, with allow-discrete), only the timing is ours. */
+.drawer:not([open]),
+.drawer:not([open])::backdrop,
+.drawer:not([open]) > * {
+  transition-duration: var(--t-fast-max);
+  transition-timing-function: var(--rf-ease-in);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* An open panel hands one property to panel-in (ui/motion-presets.js), so that no CSS
+     transition moves it as well: scale for dialogs and the palette, translate for sheets.
+     The dialog and its backdrop still fade, and the closed state keeps Basecoat's
+     properties, so exits run. [data-closing] is Basecoat's own sheet close, used when
+     dialog.js is absent. */
+  :is(.dialog, .alert-dialog, .command-dialog)[open] > * { transition-property: opacity; }
+  .drawer[open]:not([data-closing]) > * { transition-property: transform, scale, rotate; }
+
+  /* Menus and popovers open a little longer, with an overshoot; closing is above. */
+  [data-popover][aria-hidden='false'] {
+    transition-duration: var(--t-fast-max);
+    transition-timing-function: var(--rf-ease-overshoot);
+  }
+
+  /* toast-in replaces Basecoat's toast-up keyframes. */
+  .toaster .toast { animation: none; }
+
+  /* The reader sidebar's folds and their chevrons (app/partials/sidebar.html sets 200 ms
+     in @layer utilities, which this unlayered rule overrides). */
+  #sidebar .collapsible,
+  #sidebar .collapsible.collapsed,
+  #sidebar .collapse-toggle svg { transition-duration: var(--t-fast-max); }
+
+  /* The admin sidebar and the content beside it (Basecoat: 0.3 s). */
+  .sidebar > nav,
+  .sidebar + * { transition-duration: var(--t-med); }
 }
 
 /* Colour flash on tokens: anime.js cannot animate a CSS variable, so the flash is a
