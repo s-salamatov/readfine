@@ -101,16 +101,17 @@ test('motion: reduced motion sets end state instantly and never calls anime.anim
   assert.equal(b.style.transform, 'translateY(0px) scale(1)');
 });
 
-test('motion: enter runs once per element on afterSwap', () => {
+test('motion: enter(root) plays each element once; motion.js alone plays nothing on afterSwap', () => {
   const { w, anime } = load({ body: '<div id="old" data-motion="fade-up"></div><main id="t"></main>' });
   const played = anime.calls.waapi;
-  assert.equal(played.length, 0, 'nothing runs before a swap');
-
   const target = w.document.getElementById('t');
   target.innerHTML = '<p data-motion="fade-up"></p><ul data-motion="list-enter"><li></li><li></li></ul>'
     + '<span data-motion="pop"></span><b data-motion="unknown"></b>';
   afterSwap(w, target);
+  assert.equal(played.length, 0, 'a swap event alone plays nothing: entrances are wired elsewhere');
+  assert.equal(target.querySelectorAll('[data-motion-done]').length, 0);
 
+  w.RFMotion.enter(target);
   assert.equal(anime.calls.animate.length, 0, 'enter never uses the JS engine');
   assert.deepEqual(played.map((c) => c.target), [
     target.querySelector('p'), ...target.querySelectorAll('li'), target.querySelector('span'),
@@ -119,29 +120,30 @@ test('motion: enter runs once per element on afterSwap', () => {
   for (const el of target.querySelectorAll('[data-motion]')) {
     assert.ok(el.hasAttribute('data-motion-done'), el.tagName + ' is marked done');
   }
-  assert.ok(!w.document.getElementById('old').hasAttribute('data-motion-done'), 'only the swap target is scanned');
+  assert.ok(!w.document.getElementById('old').hasAttribute('data-motion-done'), 'only the root is scanned');
 
-  afterSwap(w, target);
-  assert.equal(played.length, 4, 'a second swap event replays nothing');
+  w.RFMotion.enter(target);
+  assert.equal(played.length, 4, 'a second call replays nothing');
 
   target.insertAdjacentHTML('beforeend', '<i data-motion="pop"></i>');
-  afterSwap(w, target);
+  w.RFMotion.enter(target);
   assert.equal(played.length, 5, 'only the new element runs');
   assert.equal(played[4].target, target.querySelector('i'));
 
-  // The swap target itself can carry data-motion.
+  // The root itself can carry data-motion.
   const self = w.document.createElement('section');
   self.setAttribute('data-motion', 'fade-up');
   w.document.body.appendChild(self);
-  afterSwap(w, self);
+  w.RFMotion.enter(self);
   assert.equal(played[5].target, self);
 });
 
-test('motion: transition skips a running view transition and falls back without the API', async () => {
+test('motion: transition without opts keeps the old contract through the wrapper', async () => {
   const started = [];
+  let stub;
   const withApi = load({
     setup(w) {
-      w.document.startViewTransition = (update) => {
+      stub = w.document.startViewTransition = (update) => {
         const vt = {
           skipped: 0,
           skipTransition() { this.skipped++; },
@@ -156,12 +158,14 @@ test('motion: transition skips a running view transition and falls back without 
     },
   });
   let updates = 0;
+  assert.notEqual(withApi.w.document.startViewTransition, stub, 'the layer wraps it');
   withApi.w.RFMotion.transition(() => updates++);
   withApi.w.RFMotion.transition(() => updates++);
   assert.equal(started.length, 2);
   assert.equal(started[0].skipped, 1, 'the running transition is skipped first');
   assert.equal(started[1].skipped, 0);
   assert.equal(updates, 2);
+  assert.ok(!withApi.w.document.documentElement.hasAttribute('data-rf-vt'), 'no scope, no attribute');
 
   // No API: update runs directly and synchronously.
   const bare = load();

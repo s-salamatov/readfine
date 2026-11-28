@@ -221,14 +221,17 @@
   // star, the counts and articleReadChanged all behave as they do on a click. Touch
   // only; the axis is decided after 10 px, and a vertical start is the list scrolling
   // (input.css gives rows touch-action: pan-y, so the browser keeps vertical pans).
-  // The action runs on release; the row then slides back through RFMotion, at once
-  // under reduced motion. Nothing waits on that animation.
+  // The action runs on release. The row is cleared at once, and RFMotion's swipe-snap
+  // preset then slides it back from where the finger left it (the layer plays nothing
+  // under reduced motion). Nothing waits on that animation.
+  // Each time the drag reaches the commit threshold, the row fires rf:swipearmed
+  // ({dir: 'right' | 'left'}), and again only after the drag fell back below it.
   var AXIS_LOCK_PX = 10;
   var COMMIT_MAX_PX = 96;
   var COMMIT_SHARE = 0.35;
   var CLICK_GUARD_MS = 600;
 
-  var swipe = null;      // {row, id, pointerId, x0, y0, dx, axis}
+  var swipe = null;      // {row, id, pointerId, x0, y0, dx, axis, armed}
   var swallow = null;    // {row, until}: the click a swipe can still produce
 
   function rowWidth(row) {
@@ -247,18 +250,10 @@
   }
 
   function snapBack(row, dx) {
-    var motion = window.RFMotion;
-    row.removeAttribute('data-rf-swipe');
-    if (!dx || !motion || typeof motion.animate !== 'function' || (motion.reduced && motion.reduced())) {
-      clearRow(row);
-      return;
+    clearRow(row);
+    if (dx && window.RFMotion && typeof window.RFMotion.play === 'function') {
+      window.RFMotion.play('swipe-snap', row, { from: dx });
     }
-    motion.animate(row, {
-      x: [dx, 0],
-      duration: motion.tokens && motion.tokens.fast,
-      ease: 'out(3)',
-      onComplete: function () { if (!row.hasAttribute('data-rf-swipe')) row.style.transform = ''; },
-    });
   }
 
   function commit(s) {
@@ -277,7 +272,7 @@
     var t = e.target;
     var row = t && typeof t.closest === 'function' && t.closest('#article-list .article-row');
     if (!row || !row.dataset.articleId) { swipe = null; return; }
-    swipe = { row: row, id: row.dataset.articleId, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, axis: null };
+    swipe = { row: row, id: row.dataset.articleId, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, dx: 0, axis: null, armed: false };
   }, { passive: true });
 
   document.addEventListener('pointermove', function (e) {
@@ -293,6 +288,14 @@
     s.dx = dx;
     s.row.setAttribute('data-rf-swipe', dx >= 0 ? 'right' : 'left');
     s.row.style.transform = 'translateX(' + Math.round(dx) + 'px)';
+    // The same threshold pointerup commits by.
+    var armed = Math.abs(dx) >= threshold(s.row);
+    if (armed && !s.armed) {
+      s.row.dispatchEvent(new CustomEvent('rf:swipearmed', {
+        bubbles: true, detail: { dir: dx > 0 ? 'right' : 'left' },
+      }));
+    }
+    s.armed = armed;
   }, { passive: true });
 
   document.addEventListener('pointerup', function (e) {

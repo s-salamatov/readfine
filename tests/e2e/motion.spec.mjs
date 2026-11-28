@@ -252,6 +252,7 @@ test('motion e2e: a press plays one short scale animation and the click still la
   expect(rowDown.animations, JSON.stringify(rowDown)).toHaveLength(1);
   expect(rowDown.animations[0].target).toBe(`div#article-row-${id}.article-row`);
   expect(Number(rowDown.animations[0].scale[1])).toBeGreaterThan(0.95);
+  expect(Number(rowDown.animations[0].scale[1])).toBeLessThan(1);
   expect(rowDown.animations[0].scale.at(-1)).toBe('none');
   expect(rowDown.animations[0].endTime).toBeLessThanOrEqual(165);
   await Promise.all([
@@ -390,12 +391,46 @@ test('motion e2e: a closing menu lets the click through at once', async ({ page,
   await login(page, s.alice.email, s.password);
   await page.goto('/app');
   // Record, in the page, each Escape and each click with what it hit and whether the
-  // overlay was still on its way out at that moment.
+  // overlay was still on its way out at that moment. The exit is held so that no load
+  // can race it: the observer reacts to the closing mutation in its microtask (the same
+  // task as the close), forces style and pauses the CSS transitions and animations of
+  // the overlay and its subtree; __release plays them on.
   await page.evaluate(() => {
     window.__close = [];
-    const exiting = (el) => !!el && (el.getAnimations({ subtree: false }).some((a) => a.playState === 'running')
+    // A held (paused) exit counts as still exiting, as does a running one.
+    const exiting = (el) => !!el && (el.getAnimations({ subtree: false }).some((a) => a.playState === 'running' || a.playState === 'paused')
       || (Number(getComputedStyle(el).opacity) > 0 && Number(getComputedStyle(el).opacity) < 1));
     window.__exitTarget = null;
+    let held = [];
+    let observer = null;
+    window.__hold = (selector) => {
+      const el = document.querySelector(selector);
+      held = [];
+      window.__exitTarget = selector;
+      observer = new MutationObserver(() => {
+        const closing = el.tagName === 'DIALOG' ? !el.open : el.getAttribute('aria-hidden') === 'true';
+        if (!closing) return;
+        observer.disconnect();
+        void getComputedStyle(el).opacity;
+        held = el.getAnimations({ subtree: true })
+          .filter((a) => ['CSSTransition', 'CSSAnimation'].includes(a.constructor.name) && a.playState === 'running')
+          .map((a) => {
+            a.pause();
+            return {
+              animation: a,
+              own: a.effect.target === el && !a.effect.pseudoElement,
+              on: `${window.__label(a.effect.target)}${a.effect.pseudoElement || ''}`,
+              prop: a.transitionProperty || a.animationName,
+              duration: a.effect.getTiming().duration,
+            };
+          });
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ['aria-hidden', 'open'] });
+    };
+    window.__release = () => {
+      observer.disconnect();
+      return held.map(({ animation, ...rec }) => { animation.play(); return rec; });
+    };
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__close.push({ type: 'escape', t: performance.now() }); }, true);
     // Armed for one click after each Escape below; that click is swallowed, so the
     // page stays as it is.
@@ -412,45 +447,80 @@ test('motion e2e: a closing menu lets the click through at once', async ({ page,
     const click = window.__close.filter((r) => r.type === 'click').at(-1);
     return { esc, click, delta: click && esc ? click.t - esc.t : null };
   });
+  // Escape, hold the exit, click where the overlay was, let the exit finish.
+  const escapeAndClick = async (selector, point) => {
+    await page.evaluate((sel) => window.__hold(sel), selector);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(point.x, point.y);
+    const pair = await lastPair();
+    return { ...pair, held: await page.evaluate(() => window.__release()) };
+  };
+  // Every exit is --t-fast (125 ms), and nothing held is past --t-fast-max.
+  const expectShortExit = (pair) => {
+    const what = JSON.stringify(pair);
+    expect(pair.held.filter((h) => h.own).length, `a held exit: ${what}`).toBeGreaterThan(0);
+    for (const h of pair.held) expect(h.duration, what).toBeLessThanOrEqual(165);
+    for (const h of pair.held.filter((x) => x.own)) expect(h.duration, what).toBe(125);
+  };
+  // A slow machine on demand (Chromium only).
+  const rate = Number(process.env.RF_E2E_CPU_THROTTLE || 0);
+  const cdp = rate && browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
 
   // The list header's View options menu.
   const trigger = page.locator('#list-view-menu-trigger');
   const pop = page.locator('#list-view-menu-popover');
-  await trigger.click();
-  await expect(pop).toBeVisible();
-  await idle(page);
-  await page.waitForFunction(() => document.querySelector('#list-view-menu-popover').getAnimations().every((a) => a.playState !== 'running'));
-  const item = pop.getByRole('menuitemradio').first();
-  const ip = await center(item);
-  await page.evaluate(() => { window.__exitTarget = '#list-view-menu-popover'; });
-  await page.keyboard.press('Escape');
-  await page.mouse.click(ip.x, ip.y);
-  const menuPair = await lastPair();
+  const openMenu = async () => {
+    await trigger.click();
+    await expect(pop).toBeVisible();
+    await idle(page);
+    await page.waitForFunction(() => document.querySelector('#list-view-menu-popover').getAnimations().every((a) => a.playState !== 'running'));
+    return center(pop.getByRole('menuitemradio').first());
+  };
+  let ip = await openMenu();
+  if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+  const menuPair = await escapeAndClick('#list-view-menu-popover', ip);
   expect(menuPair.click.inside, JSON.stringify(menuPair)).toBe(false);
   expect(menuPair.click.exiting, `the menu was still fading: ${JSON.stringify(menuPair)}`).toBe(true);
-  expect(menuPair.delta).toBeLessThan(125);
+  expectShortExit(menuPair);
+  await expect(pop).toBeHidden();
+  // The negative control: the same sequence with the closing menu catching the pointer
+  // again must put the click inside it, so the check above is able to fail. The dialog
+  // has none: Chrome does not hit-test a closing <dialog> at all, even with the exit held
+  // and pointer-events: auto !important (also on a bare page; Chrome 158, 2026-11-28).
+  ip = await openMenu();
+  const style = await page.addStyleTag({ content: "#list-view-menu-popover[aria-hidden='true'], #list-view-menu-popover[aria-hidden='true'] * { pointer-events: auto !important; }" });
+  const controlPair = await escapeAndClick('#list-view-menu-popover', ip);
+  await style.evaluate((el) => el.remove());
+  expect(controlPair.click.inside, `control: ${JSON.stringify(controlPair)}`).toBe(true);
   await expect(pop).toBeHidden();
 
   // The shortcuts dialog ('?').
-  await page.locator('body').focus();
-  await page.keyboard.press('?');
   const dlg = page.locator('#shortcuts-dialog');
-  await expect(dlg).toHaveJSProperty('open', true);
-  await idle(page);
-  await page.waitForFunction(() => document.querySelector('#shortcuts-dialog').getAnimations({ subtree: true }).every((a) => a.playState !== 'running'));
-  const panel = dlg.locator('> *').first();
-  const dp = await center(panel);
-  await page.evaluate(() => { window.__exitTarget = '#shortcuts-dialog'; });
-  await page.keyboard.press('Escape');
-  await page.mouse.click(dp.x, dp.y);
-  const dialogPair = await lastPair();
+  const openDialog = async () => {
+    await page.locator('body').focus();
+    await page.keyboard.press('?');
+    await expect(dlg).toHaveJSProperty('open', true);
+    await idle(page);
+    await page.waitForFunction(() => document.querySelector('#shortcuts-dialog').getAnimations({ subtree: true }).every((a) => a.playState !== 'running'));
+    return center(dlg.locator('> *').first());
+  };
+  const expectClosed = async () => {
+    await expect(dlg).toHaveJSProperty('open', false);
+    await expect(dlg).toBeHidden();
+    expect(await dlg.evaluate((el) => el.matches(':modal'))).toBe(false);
+  };
+  const dp = await openDialog();
+  const dialogPair = await escapeAndClick('#shortcuts-dialog', dp);
   expect(dialogPair.click.inside, JSON.stringify(dialogPair)).toBe(false);
   // Chrome keeps a closing <dialog> fading (allow-discrete); in WebKit nothing was still
-  // running on it 41 ms after Escape (2026-11-28), so there the passing click is enough.
-  if (browserName === 'chromium') expect(dialogPair.click.exiting, `the dialog was still fading: ${JSON.stringify(dialogPair)}`).toBe(true);
-  expect(dialogPair.delta).toBeLessThan(125);
-  await expect(dlg).toHaveJSProperty('open', false);
-  expect(await dlg.evaluate((el) => el.matches(':modal'))).toBe(false);
+  // running on it 41 ms after Escape (2026-11-28), so there is nothing to hold, and the
+  // passing click is enough.
+  if (browserName === 'chromium') {
+    expect(dialogPair.click.exiting, `the dialog was still fading: ${JSON.stringify(dialogPair)}`).toBe(true);
+    expectShortExit(dialogPair);
+  }
+  await expectClosed();
+  if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   test.info().annotations.push({ type: 'closing overlays', description: JSON.stringify({ menu: menuPair, dialog: dialogPair }) });
 });
 

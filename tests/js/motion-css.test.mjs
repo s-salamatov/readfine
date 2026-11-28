@@ -82,7 +82,10 @@ const COMPONENTS = ['.dialog', '.alert-dialog', '.command-dialog', '.drawer', '[
 // Basecoat transitions that `.x *` does not reach: the switch is an input[role=switch]
 // (templates/ui/forms.html) with its thumb on ::before; a tab's underline is its ::after.
 const OWN_TRANSITIONS = ['input[role=switch]', 'input[role=switch]::before',
-  ".tabs > [role='tablist'] > [role='tab']::after"];
+  ".tabs > [role='tablist'] > [role='tab']::after",
+  // Basecoat sidebar.css: the content beside a sidebar slides its margin, and a group's
+  // chevron is the summary's ::after.
+  '.sidebar + *', '.sidebar details > summary::after'];
 
 test('motion css: no reduced-motion rule sets transition none on overlays or [data-motion]', () => {
   for (const [name, rules] of [['styles/motion.css', motionRules()], ['input.css', inputRules()]]) {
@@ -149,6 +152,74 @@ test('motion css: the cross-document transition is declared only under no-prefer
   for (const r of all.filter((x) => 'view-transition-name' in x.declarations)) {
     assert.ok(noPref(r), `view-transition-name on ${r.selectors.join(', ')} inside ${JSON.stringify(r.media)}`);
   }
+});
+
+test('motion css: in-document transition rules live only under html[data-rf-vt], with only root and rf-detail named', () => {
+  const rules = motionRules();
+  const all = [...rules, ...inputRules()];
+  const scoped = (sel) => /^html\[data-rf-vt(="[a-z-]+")?\]/.test(sel);
+  for (const r of all) {
+    for (const sel of r.selectors) {
+      const pseudo = /::view-transition-[a-z-]+\(([^)]*)\)/.exec(sel);
+      if (pseudo && pseudo[1] !== '*') {
+        assert.ok(scoped(sel), `${sel} outside html[data-rf-vt]`);
+        assert.ok(['root', 'rf-detail'].includes(pseudo[1]), sel);
+      }
+      const name = r.declarations['view-transition-name'];
+      if (name === 'rf-detail') assert.ok(scoped(sel), `${sel} names rf-detail outside html[data-rf-vt]`);
+      if (scoped(sel) && name) assert.ok(['rf-detail', 'none'].includes(name), `${sel}: ${name}`);
+    }
+  }
+  const noPref = (r) => r.media.some((m) => NO_PREF.test(m));
+  assert.equal(declsFor(rules, 'html[data-rf-vt] #article-detail', noPref)['view-transition-name'], 'rf-detail');
+  // Every element named for the cross-document transition drops its name in-document.
+  const shell = all.filter((r) => /^rf-(?!detail)/.test(r.declarations['view-transition-name'] ?? '')).flatMap((r) => r.selectors);
+  assert.deepEqual(shell.slice().sort(), ['#sidebar', '#tab-bar']);
+  assert.equal(declsFor(rules, `html[data-rf-vt] :is(${shell.join(', ')})`, noPref)['view-transition-name'], 'none');
+  for (const part of ['group', 'old', 'new']) {
+    assert.equal(declsFor(rules, `html[data-rf-vt]::view-transition-${part}(root)`).animation, 'none', part);
+  }
+  // The panel enters and leaves to the right; the (*) rule above still sets how long.
+  for (const [sel, name, ease] of [
+    ['html[data-rf-vt="shell-open"]::view-transition-new(rf-detail)', 'rf-detail-in', 'var(--rf-ease-out)'],
+    ['html[data-rf-vt="shell-close"]::view-transition-old(rf-detail)', 'rf-detail-out', 'var(--rf-ease-in)'],
+  ]) {
+    const d = declsFor(rules, sel);
+    assert.equal(d['animation-name'], name, sel);
+    assert.equal(d['animation-timing-function'], ease, sel);
+    assert.ok(!('animation' in d) && !('animation-duration' in d), `${sel} keeps the capped duration`);
+  }
+  const frame = (name, step) => declsFor(rules, step, (r) => r.media.at(-1) === `@keyframes ${name}`);
+  assert.deepEqual(frame('rf-detail-in', 'from'), { translate: '16px 0', opacity: '0' });
+  assert.deepEqual(frame('rf-detail-in', 'to'), { translate: 'none', opacity: '1' });
+  assert.deepEqual(frame('rf-detail-out', 'from'), { translate: 'none', opacity: '1' });
+  assert.deepEqual(frame('rf-detail-out', 'to'), { translate: '16px 0', opacity: '0' });
+  // The panel itself is never transformed: its bars are position: fixed.
+  for (const r of rules.filter((x) => x.selectors.some((s) => s.endsWith('#article-detail')))) {
+    for (const prop of ['transform', 'translate', 'scale']) assert.ok(!(prop in r.declarations), prop);
+  }
+});
+
+test('motion css: shell names drop while a modal is open, inside no-preference only', () => {
+  const modal = motionRules().filter((r) => 'view-transition-name' in r.declarations
+    && r.selectors.some((s) => s.includes(':modal')));
+  assert.equal(modal.length, 1);
+  assert.deepEqual(modal[0].selectors, ['html:has(:modal) :is(#sidebar, #tab-bar)']);
+  assert.deepEqual(modal[0].declarations, { 'view-transition-name': 'none' });
+  assert.equal(modal[0].media.length, 1);
+  assert.match(modal[0].media[0], NO_PREF);
+});
+
+test('motion css: the particle layer is fixed, ignores the pointer, sits at z 45 and its particles rest invisible in the star colour', () => {
+  const rules = motionRules();
+  const top = (r) => r.media.length === 0;
+  assert.deepEqual(declsFor(rules, '#rf-motion-layer', top), {
+    position: 'fixed', inset: '0', 'pointer-events': 'none', 'z-index': '45', overflow: 'hidden',
+  });
+  assert.deepEqual(declsFor(rules, '#rf-motion-layer > span', top), {
+    position: 'absolute', width: '0.375rem', height: '0.375rem', margin: '-0.1875rem 0 0 -0.1875rem',
+    'border-radius': '9999px', 'background-color': 'var(--rf-star)', opacity: '0',
+  });
 });
 
 test('motion css: closing overlays stop catching the pointer at once and exit on tokens', () => {

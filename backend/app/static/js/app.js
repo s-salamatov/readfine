@@ -1012,6 +1012,20 @@ if (document.readyState === 'loading') {
   _autoLoadArticleList();
 }
 
+// A full-screen shell class (mobile-detail-open, story-detail-open, deeplink-detail-open)
+// changed by the reader's own navigation goes through here (motion design §6.6.1). With
+// the motion layer, fn runs inside a View Transition, a frame or so later; calls with the
+// same key before then fold into one. Without the layer, and under reduced motion, fn
+// runs at once. History calls and answers to the caller stay outside fn.
+function _shellTransition(key, fn) {
+  var scope = /:on$/.test(key) ? 'shell-open' : 'shell-close';
+  if (window.RFMotion && typeof window.RFMotion.transition === 'function') {
+    window.RFMotion.transition(fn, { key: key, scope: scope });
+  } else {
+    fn();
+  }
+}
+
 // On page load: restore fullscreen article from URL hash (small bucket + fullscreen mode only).
 // Converts the hash URL to a list URL first (replaceState), so Back returns to the list.
 function _restoreArticleFromHash() {
@@ -1047,10 +1061,12 @@ function _initDeeplinkDetail() {
 // panel would otherwise go on answering for the open article.
 function _closeDeeplinkDetail() {
   if (!document.documentElement.classList.contains('deeplink-detail-open')) return false;
-  if (window._dwellSend) window._dwellSend();
-  document.documentElement.classList.remove('deeplink-detail-open');
-  var panel = document.getElementById('article-detail');
-  if (panel) panel.innerHTML = '';
+  _shellTransition('deeplink-detail-open:off', function () {
+    if (window._dwellSend) window._dwellSend();
+    document.documentElement.classList.remove('deeplink-detail-open');
+    var panel = document.getElementById('article-detail');
+    if (panel) panel.innerHTML = '';
+  });
   return true;
 }
 window._closeDeeplinkDetail = _closeDeeplinkDetail;
@@ -1393,7 +1409,7 @@ function _openStoryMember(link, id) {
     source: link, target: '#article-detail', swap: 'innerHTML'
   });
   if (!_shouldUseInline() || raised) return;
-  cl.add('story-detail-open');
+  _shellTransition('story-detail-open:on', function () { cl.add('story-detail-open'); });
   // No URL: a reload should land on the list, not on an article opened for its coverage.
   history.pushState({ storyDetailOpen: true }, '');
 }
@@ -1405,11 +1421,13 @@ function _openStoryMember(link, id) {
 // reading session on the underlying article is lost.
 function _closeStoryOverlay() {
   if (!document.documentElement.classList.contains('story-detail-open')) return false;
-  if (window._dwellSend) window._dwellSend();
-  document.documentElement.classList.remove('story-detail-open');
-  var panel = document.getElementById('article-detail');
-  if (panel) panel.innerHTML = '';
-  if (window._dwellResume) window._dwellResume();
+  _shellTransition('story-detail-open:off', function () {
+    if (window._dwellSend) window._dwellSend();
+    document.documentElement.classList.remove('story-detail-open');
+    var panel = document.getElementById('article-detail');
+    if (panel) panel.innerHTML = '';
+    if (window._dwellResume) window._dwellResume();
+  });
   return true;
 }
 window._closeStoryOverlay = _closeStoryOverlay;
@@ -3502,7 +3520,9 @@ document.body.addEventListener('htmx:confirm', function (e) {
     if (window._closeDeeplinkDetail && window._closeDeeplinkDetail()) { history.back(); return; }
     // Flush dwell + stop the clock, else list-browsing time gets attributed to this article.
     if (window._dwellSend) window._dwellSend();
-    document.documentElement.classList.remove('mobile-detail-open', 'deeplink-detail-open');
+    _shellTransition('mobile-detail-open:off', function () {
+      document.documentElement.classList.remove('mobile-detail-open', 'deeplink-detail-open');
+    });
     history.back();
   });
 
@@ -3511,16 +3531,20 @@ document.body.addEventListener('htmx:confirm', function (e) {
     if (e.detail.target.id !== 'article-detail') return;
     if (!isMobile()) return;
     if (_detailModeSmall() !== 'fullscreen') return;
-    var articleEl = e.detail.target.querySelector('[data-article-id]');
+    var panel = e.detail.target;
+    var articleEl = panel.querySelector('[data-article-id]');
     var articleId = articleEl ? articleEl.dataset.articleId : null;
     var articleHash = articleId ? '#article-' + articleId : '';
     if (document.documentElement.classList.contains('mobile-detail-open')) {
       history.replaceState({ mobileDetailOpen: true, articleId: articleId }, '', articleHash || window.location.pathname);
+      panel.scrollTop = 0;
     } else {
-      document.documentElement.classList.add('mobile-detail-open');
+      _shellTransition('mobile-detail-open:on', function () {
+        document.documentElement.classList.add('mobile-detail-open');
+        panel.scrollTop = 0;
+      });
       history.pushState({ mobileDetailOpen: true, articleId: articleId }, '', articleHash || window.location.pathname);
     }
-    e.detail.target.scrollTop = 0;
   });
 
   // Share ([data-bottom-share]: the bottom bar, the phone toolbar, the ··· menu): the picker
@@ -3771,7 +3795,11 @@ document.body.addEventListener('htmx:confirm', function (e) {
     if (!isMobile()) return;
     var state = e.state || {};
     document.documentElement.classList.toggle('mobile-sidebar-open', !!state.mobileSidebarOpen);
-    document.documentElement.classList.toggle('mobile-detail-open', !!state.mobileDetailOpen);
+    if (document.documentElement.classList.contains('mobile-detail-open') !== !!state.mobileDetailOpen) {
+      _shellTransition(state.mobileDetailOpen ? 'mobile-detail-open:on' : 'mobile-detail-open:off', function () {
+        document.documentElement.classList.toggle('mobile-detail-open', !!state.mobileDetailOpen);
+      });
+    }
   });
 
   // Bottom action bar: always visible when article is loaded

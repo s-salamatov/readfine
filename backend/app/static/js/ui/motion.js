@@ -1,19 +1,25 @@
 // Readfine motion layer: window.RFMotion over the vendored anime.js UMD (window.anime).
 //
-// A classic script, loaded deferred after anime.umd.min.js. It is the only place that
-// animates (design: docs/arh-w-dev/designs/2026-11-28-motion-design.md, §6.1):
+// A classic script, loaded deferred after anime.umd.min.js. The motion layer is two
+// files (design: docs/arh-w-dev/designs/2026-11-28-motion-design.md, §6.1): this one and
+// ui/motion-presets.js, loaded right after it. All anime calls are here:
 //   - core: tokens, reduced(), the engine run() over anime.waapi.animate, springs;
 //   - the preset registry and RFMotion.play(name, target) as the one way in;
-//   - wiring: presses (pointerdown / Enter / Space) and entrances (data-motion);
-//   - RFMotion.transition for View Transitions; the trace tests read.
+//   - wiring: presses (pointerdown / Enter / Space);
+//   - View Transitions: the document.startViewTransition wrapper and RFMotion.transition;
+//   - the trace tests read.
+// motion-presets.js holds the other presets and their wiring. It talks to this file
+// only through play, definePreset and the layer-internal bridge RFMotion._layer. There
+// is no global htmx:afterSwap listener here: entrances on swaps are wired there.
 // Under prefers-reduced-motion: reduce, in a hidden tab or without anime.waapi no
 // preset plays and nothing is written: the end state is already in the DOM.
 // Durations come from the motion tokens in styles/tokens.css; the View Transition cap
 // and the reduced-motion CSS reset live in styles/motion.css.
 //
 // Markup opts in with data-motion="fade-up|fade-up-short|pop|list-enter";
-// RFMotion.enter(root) plays each element once and marks it data-motion-done. Nothing
-// plays on first paint. data-motion-press="off|soft" tunes the press.
+// RFMotion.enter(root) plays each element once and marks it data-motion-done (the
+// /dev/ui gallery calls it). Nothing plays on first paint.
+// data-motion-press="off|soft" tunes the press.
 (function () {
   'use strict';
   if (window.RFMotion) return;
@@ -142,6 +148,7 @@
     if (entry.over) return;
     entry.over = true;
     forget(entry);
+    if (entry.cleanup) entry.cleanup();
     var inst = entry.instance;
     if (inst) {
       try {
@@ -246,7 +253,14 @@
     var p = registry[name];
     var out = { keys: Object.freeze(p.keys.slice()), budget: p.budget, frequent: p.frequent };
     if (p.exception) out.exception = p.exception;
+    if (p.css) out.css = p.css;
     return Object.freeze(out);
+  }
+
+  function publish() {
+    var view = {};
+    Object.keys(registry).forEach(function (n) { view[n] = describe(n); });
+    presetsView = Object.freeze(view);
   }
 
   function definePreset(name, spec) {
@@ -264,10 +278,13 @@
     var budget = Number(spec.budget);
     if (!(budget > 0) || budget > cap) throw new RangeError('motion: ' + name + ' budget must be within ' + cap + ' ms');
     registry[name] = { keys: spec.keys.slice(), budget: budget, frequent: frequent, exception: spec.exception, build: spec.build };
-    var view = {};
-    Object.keys(registry).forEach(function (n) { view[n] = describe(n); });
-    presetsView = Object.freeze(view);
+    publish();
   }
+
+  // The one CSS-class preset (the colour flash of styles/motion.css: anime cannot animate
+  // a CSS variable). Registered here only; definePreset takes no css presets.
+  registry.flash = { keys: [], budget: tokens.slow, frequent: false, css: 'rf-flash' };
+  publish();
 
   function inView(el) {
     if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
@@ -288,14 +305,23 @@
     return { target: target, frames: frames, duration: se ? se.duration : fallback, ease: se ? se.ease : null };
   }
 
-  definePreset('press', {
-    keys: ['scale'], budget: tokens.fastMax, frequent: true,
-    build: function (t) { return [springStep(t, { scale: [1, 0.94, REST] }, 'press', tokens.fastMax)]; },
-  });
-  definePreset('press-soft', {
-    keys: ['scale'], budget: tokens.fastMax, frequent: true,
-    build: function (t) { return [springStep(t, { scale: [1, 0.985, REST] }, 'press', tokens.fastMax)]; },
-  });
+  // The element's resting computed scale when it is one number (a label swatch's
+  // hover:scale-110), else 1. play() has stopped this element's own scale animations.
+  function restingScale(t) {
+    var v = String(restValue(t, 'scale'));
+    return /^-?(\d+\.?\d*|\.\d+)(e-?\d+)?$/.test(v) ? parseFloat(v) : 1;
+  }
+
+  // A dip from the resting scale and back, so an element with its own scale does not jump.
+  function pressBuild(depth) {
+    return function (t) {
+      var r = restingScale(t);
+      return [springStep(t, { scale: [r, r * depth, REST] }, 'press', tokens.fastMax)];
+    };
+  }
+
+  definePreset('press', { keys: ['scale'], budget: tokens.fastMax, frequent: true, build: pressBuild(0.94) });
+  definePreset('press-soft', { keys: ['scale'], budget: tokens.fastMax, frequent: true, build: pressBuild(0.985) });
   definePreset('fade-up', { keys: ['opacity', 'translate'], budget: tokens.med, build: fadeUp(8, tokens.med) });
   definePreset('fade-up-short', {
     keys: ['opacity', 'translate'], budget: tokens.fast, frequent: true, build: fadeUp(4, tokens.fast),
@@ -304,20 +330,29 @@
     keys: ['opacity', 'scale'], budget: tokens.medMax,
     build: function (t) { return [springStep(t, { opacity: [0, REST], scale: [0.92, REST] }, 'pop', tokens.medMax)]; },
   });
-  // fade-up at --t-fast-max on the first --rf-stagger-max children in view, one step
-  // apart; the rest are already at rest and appear with the last one.
+  // fade-up at --t-fast-max on the first --rf-stagger-max items in view, one step apart.
+  // Every further item in view is held invisible (a 1 ms opacity step) until the last
+  // animated one starts, so it appears together with it; items out of view get nothing.
+  // The items are opts.items (an array of elements) when given, else the children.
   definePreset('list-enter', {
     keys: ['opacity', 'translate'], budget: tokens.medMax,
-    build: function (t) {
+    build: function (t, opts) {
       var max = staggerMax();
       var step = staggerStep();
+      var items = opts.items || t.children;
       var out = [];
-      for (var i = 0; i < t.children.length && out.length < max; i++) {
-        var child = t.children[i];
-        if (!inView(child)) continue;
-        var s = fadeUp(8, tokens.fastMax)(child)[0];
-        s.delay = out.length * step;
-        out.push(s);
+      var shown = 0;
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        if (!inView(item)) continue;
+        if (shown < max) {
+          var s = fadeUp(8, tokens.fastMax)(item)[0];
+          s.delay = shown * step;
+          out.push(s);
+          shown++;
+        } else {
+          out.push({ target: item, frames: { opacity: [0, REST] }, duration: 1, delay: (max - 1) * step });
+        }
       }
       return out;
     },
@@ -333,14 +368,41 @@
     if (trace.length > 500) trace.shift();
   }
 
+  // A CSS-class preset: (re)adds the class and counts as live until the element's own
+  // animationend of that name, or the safety timer; stop() removes the class at once.
+  function playClass(name, cls, target) {
+    live.filter(function (e) { return e.target === target && e.css === cls; }).forEach(stopEntry);
+    var entry = { target: target, keys: [], css: cls, instance: null, over: false, resolve: null, finished: null, cleanup: null };
+    entry.finished = new Promise(function (res) { entry.resolve = res; });
+    function onEnd(e) {
+      if (e.target === target && e.animationName === cls) stopEntry(entry);
+    }
+    target.classList.remove(cls);
+    void target.offsetWidth; // a reflow, so that adding the class again replays it
+    target.classList.add(cls);
+    target.addEventListener('animationend', onEnd);
+    var timer = setTimeout(function () { stopEntry(entry); }, tokens.slow + 100);
+    entry.cleanup = function () {
+      clearTimeout(timer);
+      target.removeEventListener('animationend', onEnd);
+      target.classList.remove(cls);
+    };
+    live.push(entry);
+    record(name, target);
+    return { stop: function () { stopEntry(entry); }, finished: entry.finished.then(function () {}) };
+  }
+
   // play(name, target, opts) -> { stop(), finished } | null. null, with nothing
   // written, under reduced motion, in a hidden tab, without anime.waapi, for an unknown
   // name or a detached target, and when every step was skipped.
   function play(name, target, opts) {
     var preset = has(registry, name) ? registry[name] : null;
     if (!preset || !target || target.nodeType !== 1 || !target.isConnected || !canPlay()) return null;
+    if (preset.css) return playClass(name, preset.css, target);
     var entries = [];
     try {
+      // Before build, which may read the target's resting style (the press does).
+      stopOwn(target, preset.keys);
       var steps = preset.build(target, opts || {}) || [];
       var budget = Math.min(preset.budget, preset.frequent ? tokens.fastMax : tokens.slow);
       for (var i = 0; i < steps.length; i++) {
@@ -380,8 +442,8 @@
       function check() {
         var waits = [];
         live.forEach(function (e) { if (e.target.isConnected) waits.push(e.finished); });
-        if (running && running.finished && typeof running.finished.then === 'function') {
-          waits.push(running.finished);
+        if (current && current.finished && typeof current.finished.then === 'function') {
+          waits.push(current.finished);
         }
         if (!waits.length) { resolve(); return; }
         var all = Promise.all(waits.map(function (p) { return Promise.resolve(p).then(null, function () {}); }));
@@ -416,7 +478,7 @@
     // A matched <form hx-post> is never pressed, and the lookup stops there.
     if (!el || el.matches('form')) return null;
     if (el.matches(FIELD) || el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return null;
-    if (el.closest('[data-motion-press="off"], [data-rf-swipe]')) return null;
+    if (el.closest('[data-motion-press="off"], [data-rf-swipe], #rf-motion-layer')) return null;
     var display = '';
     try { display = window.getComputedStyle(el).display; } catch (e) { display = ''; }
     if (display === 'inline') return null;
@@ -456,20 +518,227 @@
   }
 
   // --- View Transitions ---------------------------------------------------------
-  var running = null;
+  //
+  // document.startViewTransition is wrapped once (design §6.6.2), so htmx and transition()
+  // share one path. html[data-rf-vt] (the scope of the in-document CSS) is written and
+  // removed only here. current is the last transition the wrapper saw.
+  var VT_ATTR = 'data-rf-vt';
+  var current = null;
+  var pendingScope = null; // the scope of the next startViewTransition call
+  var startedAt = Object.create(null); // scope -> when such a transition last started
+  var pending = null; // transition()'s job whose update has not run yet
 
-  function transition(update) {
+  function now() {
+    return window.performance && typeof performance.now === 'function' ? performance.now() : Date.now();
+  }
+
+  function vtStartedAt(scope) {
+    return scope in startedAt ? startedAt[scope] : -Infinity;
+  }
+
+  function quiet(p) {
+    if (p && typeof p.catch === 'function') p.catch(function () {});
+  }
+
+  // What a caller gets when there is no real transition: already over.
+  function standIn(done) {
+    return { finished: done, updateCallbackDone: done, ready: done, skipTransition: function () {} };
+  }
+
+  var startNative = document.startViewTransition;
+  if (typeof startNative === 'function') {
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      writable: true,
+      value: function (arg) {
+        var root = document.documentElement;
+        var scope = pendingScope;
+        pendingScope = null;
+        if (scope) {
+          // Before the original: the old state is captured at a later rendering step.
+          root.setAttribute(VT_ATTR, scope);
+          startedAt[scope] = now();
+        }
+        var vt;
+        try {
+          vt = startNative.apply(document, arguments);
+        } catch (e) {
+          // The update (htmx's swap) is never lost.
+          root.removeAttribute(VT_ATTR);
+          var update = typeof arg === 'function' ? arg : arg && arg.update;
+          try {
+            if (typeof update === 'function') quiet(update());
+          } catch (err) {
+            rethrow(err);
+          }
+          return standIn(Promise.resolve());
+        }
+        current = vt;
+        // A skipped transition rejects ready; nobody has to hear about it.
+        if (vt) quiet(vt.ready);
+        // Only the current transition clears: a skipped one leaves its successor's attribute.
+        var clear = function () {
+          if (current !== vt) return;
+          current = null;
+          root.removeAttribute(VT_ATTR);
+        };
+        if (vt && vt.finished && typeof vt.finished.then === 'function') vt.finished.then(clear, clear);
+        return vt;
+      },
+    });
+  }
+
+  // Runs the pending update now and skips its transition, so that whatever comes next
+  // (a swap's handlers, the keyboard) sees the new state. Returns the skipped one.
+  function flush() {
+    var job = pending;
+    if (!job || job.done) return null;
+    try { quiet(job.run()); } catch (e) { rethrow(e); }
+    if (job.vt && typeof job.vt.skipTransition === 'function') job.vt.skipTransition();
+    return job.vt;
+  }
+
+  // A scope that no transition consumed must not leak into somebody else's call.
+  function dropScope() { pendingScope = null; }
+
+  document.addEventListener('htmx:beforeSwap', flush, true);
+  document.addEventListener('keydown', flush, true);
+  document.addEventListener('htmx:afterSettle', dropScope, true);
+  document.addEventListener('htmx:swapError', dropScope, true);
+
+  // transition(update, { key, scope }) -> the transition. Under reduced motion or without
+  // the API, update runs at once. Otherwise it runs once, when the browser calls it; until
+  // then a call with the same key is folded into this one (its update is not called), and
+  // any other call first runs this update, then replaces the transition.
+  function transition(update, opts) {
+    var key = opts && opts.key;
+    if (pending && !pending.done && key !== undefined && pending.key === key && !reduced()) return pending.vt;
+    var skipped = flush();
     if (reduced() || typeof document.startViewTransition !== 'function') {
-      var done = Promise.resolve(update());
-      return { finished: done, updateCallbackDone: done, ready: done, skipTransition: function () {} };
+      return standIn(Promise.resolve(update()));
     }
-    if (running && typeof running.skipTransition === 'function') running.skipTransition();
-    var vt = document.startViewTransition(update);
-    running = vt;
-    function clear() { if (running === vt) running = null; }
-    if (vt && vt.ready && typeof vt.ready.catch === 'function') vt.ready.catch(function () {});
-    if (vt && vt.finished && typeof vt.finished.then === 'function') vt.finished.then(clear, clear);
-    return vt;
+    if (current && current !== skipped && typeof current.skipTransition === 'function') current.skipTransition();
+    var job = { key: key, vt: null, done: false, result: undefined };
+    job.run = function () {
+      if (job.done) return job.result;
+      job.done = true;
+      if (pending === job) pending = null;
+      job.result = update();
+      return job.result;
+    };
+    pending = job;
+    pendingScope = (opts && opts.scope) || null;
+    job.vt = document.startViewTransition(job.run);
+    return job.vt;
+  }
+
+  // --- article open in three columns (design §6.6.2) ----------------------------
+  //
+  // A trusted click on a list row or a story member that swaps a data-motion-transition
+  // target gets transition:true through detail.swapOverride; htmx:beforeTransition
+  // vetoes any such transition that does not qualify. The View Transition is then the
+  // animation: _layer.vtSwap(target) tells the entrances to stay away.
+  var DETAIL = 'detail';
+  var DETAIL_TARGET = 'data-motion-transition';
+  var MEMBER = '[data-open-story-member]';
+  var DETAIL_FROM = '.article-row, ' + MEMBER;
+  var DETAIL_GAP = 300; // ms between two such transitions, start to request
+  var trustedBy = new WeakMap(); // requesting element -> its last request was a real click
+  var trustedMember = null; // htmx.ajax carries no event: the member last really pressed
+  var transitioned = new WeakMap(); // swap target -> token, while it swaps in a transition
+
+  function isDetailTarget(el) {
+    return !!el && el.nodeType === 1 && el.hasAttribute(DETAIL_TARGET);
+  }
+
+  // detail.elt is the dispatching element (the target on beforeSwap), not the requester.
+  function requester(detail) {
+    return (detail.requestConfig && detail.requestConfig.elt) || detail.elt;
+  }
+
+  function detailAllowed(elt) {
+    var root = document.documentElement;
+    return !!elt && elt.nodeType === 1 && elt.matches(DETAIL_FROM)
+      && root.getAttribute('data-layout') === '3' && root.getAttribute('data-bucket') !== 'small'
+      && !reduced() && !document.hidden && typeof document.startViewTransition === 'function'
+      && trustedBy.get(elt) === true
+      && now() - vtStartedAt(DETAIL) >= DETAIL_GAP;
+  }
+
+  // The swap spec htmx would use without an override: the nearest hx-swap, else the default.
+  function actingSwap(elt) {
+    var from = elt.closest('[hx-swap], [data-hx-swap]');
+    var own = from && (from.getAttribute('hx-swap') || from.getAttribute('data-hx-swap'));
+    if (own && own !== 'unset') return own;
+    var config = window.htmx && window.htmx.config;
+    return (config && config.defaultSwapStyle) || 'innerHTML';
+  }
+
+  document.addEventListener('htmx:configRequest', function (e) {
+    var d = e.detail || {};
+    var elt = d.elt;
+    if (!elt || elt.nodeType !== 1) return;
+    var event = d.triggeringEvent;
+    trustedBy.set(elt, event ? event.isTrusted === true : elt === trustedMember);
+    if (elt.matches(MEMBER)) trustedMember = null;
+  }, true);
+
+  function rememberMember(e) {
+    var t = e.target;
+    var member = t && typeof t.closest === 'function' ? t.closest(MEMBER) : null;
+    if (member) trustedMember = e.isTrusted ? member : null;
+  }
+
+  document.addEventListener('pointerdown', rememberMember, { capture: true, passive: true });
+  document.addEventListener('click', rememberMember, true);
+
+  document.addEventListener('htmx:beforeSwap', function (e) {
+    var d = e.detail || {};
+    var target = d.target;
+    if (!target) return;
+    transitioned.delete(target);
+    if (!d.shouldSwap || !isDetailTarget(target)) return;
+    var elt = requester(d);
+    if (!detailAllowed(elt)) return;
+    // The whole acting spec: htmx does not merge an override with hx-swap. settle:0ms
+    // keeps htmx's settle delay out of the paused rendering of the transition.
+    var spec = String(d.swapOverride || actingSwap(elt));
+    if (/^\s*none(\s|$)/.test(spec)) return;
+    if (!/(^|\s)transition:/.test(spec)) spec += ' transition:true';
+    if (!/(^|\s)settle:/.test(spec)) spec += ' settle:0ms';
+    d.swapOverride = spec;
+    if (/(^|\s)transition:true(\s|$)/.test(spec)) transitioned.set(target, {});
+  }, true);
+
+  document.addEventListener('htmx:beforeTransition', function (e) {
+    var d = e.detail || {};
+    var target = d.target;
+    if (!reduced()) {
+      if (!isDetailTarget(target)) return;
+      if (detailAllowed(requester(d))) { pendingScope = DETAIL; return; }
+    }
+    e.preventDefault();
+    if (target) transitioned.delete(target);
+  }, true);
+
+  // One swap settles each of its new elements in one go, so the mark is dropped after
+  // all of them (and after the observers of the swap) have run.
+  document.addEventListener('htmx:afterSettle', function (e) {
+    var target = e.detail && e.detail.target;
+    var token = target && transitioned.get(target);
+    if (!token) return;
+    Promise.resolve().then(function () {
+      if (transitioned.get(target) === token) transitioned.delete(target);
+    });
+  }, true);
+
+  document.addEventListener('htmx:swapError', function (e) {
+    var target = e.detail && e.detail.target;
+    if (target) transitioned.delete(target);
+  }, true);
+
+  function vtSwap(target) {
+    return !!target && transitioned.has(target);
   }
 
   function spring(opts) {
@@ -752,14 +1021,22 @@
   };
   // A frozen snapshot, rebuilt by definePreset.
   Object.defineProperty(api, 'presets', { enumerable: true, get: function () { return presetsView; } });
-  window.RFMotion = api;
 
-  // htmx dispatches afterSwap on each swapped element. For an outerHTML swap that is
-  // the new element, while detail.target is the detached old one, so prefer the
-  // connected dispatch target.
-  document.addEventListener('htmx:afterSwap', function (e) {
-    var t = e.target;
-    var root = t && t !== document && t.isConnected ? t : e.detail && e.detail.target;
-    window.RFMotion.enter(root);
+  // The bridge to ui/motion-presets.js: layer-internal, not for other modules.
+  // vtSwap(target): is this swap target being swapped inside a View Transition?
+  // claim(key): true the first time a key is claimed (a double-load guard).
+  var claimed = Object.create(null);
+  Object.defineProperty(api, '_layer', {
+    enumerable: false,
+    value: Object.freeze({
+      REST: REST,
+      vtSwap: vtSwap,
+      claim: function (key) {
+        if (claimed[key]) return false;
+        claimed[key] = true;
+        return true;
+      },
+    }),
   });
+  window.RFMotion = api;
 })();

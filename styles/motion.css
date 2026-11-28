@@ -1,5 +1,5 @@
 /* Motion, the CSS half (motion design 2026-11-28, §6.3-§6.6, §6.11): the view-transition
-   cap and the cross-document transition, the exits of Basecoat's overlays retuned to our
+   cap, the cross-document and in-document transitions, the particle layer, the exits of Basecoat's overlays retuned to our
    tokens, closing overlays that stop catching the pointer at once, the colour flash and
    the reduced-motion reset. The duration and easing tokens live in tokens.css. JS motion
    goes through static/js/ui/motion.js (window.RFMotion: presets, presses, enter), which
@@ -21,12 +21,76 @@
 /* Moving between screens is a full document load (no hx-boost on <body>), so the
    transition is cross-document: a plain cross-fade of the root, capped above. The shell
    (sidebar, phone tab bar) is named so that it does not blink. Browsers without support
-   just load the page; under reduced motion nothing is declared. */
+   just load the page; under reduced motion nothing is declared.
+
+   Transitions inside a document (§6.6.1, §6.6.2) apply only under html[data-rf-vt],
+   which the startViewTransition wrapper in ui/motion.js sets for the length of one:
+   "detail" (an article opening in three columns), "shell-open" and "shell-close" (the
+   full-screen states). */
 @media (prefers-reduced-motion: no-preference) {
   @view-transition { navigation: auto; }
 
   #sidebar { view-transition-name: rf-sidebar; }
   #tab-bar { view-transition-name: rf-tab-bar; }
+
+  /* A palette or dialog left open over a navigation: unnamed, the shell stays under it
+     instead of being painted over it as its own group. */
+  html:has(:modal) :is(#sidebar, #tab-bar) { view-transition-name: none; }
+
+  /* Inside a document only the root and the article panel are groups. */
+  html[data-rf-vt] #article-detail { view-transition-name: rf-detail; }
+  html[data-rf-vt] :is(#sidebar, #tab-bar) { view-transition-name: none; }
+
+  /* The root shows the new state at once. */
+  html[data-rf-vt]::view-transition-group(root),
+  html[data-rf-vt]::view-transition-old(root),
+  html[data-rf-vt]::view-transition-new(root) { animation: none; }
+
+  /* The full-screen panel slides in from the right and leaves the same way; "detail"
+     keeps the default cross-fade. Longhands only, so the cap above still sets the
+     duration. The panel itself is never transformed (its bars are fixed). */
+  html[data-rf-vt="shell-open"]::view-transition-new(rf-detail) {
+    animation-name: rf-detail-in;
+    animation-timing-function: var(--rf-ease-out);
+    animation-fill-mode: both;
+  }
+
+  html[data-rf-vt="shell-close"]::view-transition-old(rf-detail) {
+    animation-name: rf-detail-out;
+    animation-timing-function: var(--rf-ease-in);
+    animation-fill-mode: both;
+  }
+}
+
+@keyframes rf-detail-in {
+  from { translate: 16px 0; opacity: 0; }
+  to { translate: none; opacity: 1; }
+}
+
+@keyframes rf-detail-out {
+  from { translate: none; opacity: 1; }
+  to { translate: 16px 0; opacity: 0; }
+}
+
+/* Star particles (ui/motion-presets.js): the layer sits over the phone sidebar (30) and
+   the full-screen article (40), whose bottom bar holds a star, and under the banner
+   (50). A particle rests invisible; only its animation shows it. */
+#rf-motion-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 45;
+  overflow: hidden;
+}
+
+#rf-motion-layer > span {
+  position: absolute;
+  width: 0.375rem;
+  height: 0.375rem;
+  margin: -0.1875rem 0 0 -0.1875rem;
+  border-radius: 9999px;
+  background-color: var(--rf-star);
+  opacity: 0;
 }
 
 /* A closing overlay stops catching the pointer at once: a click where a closing menu,
@@ -93,7 +157,8 @@
   /* Basecoat's components and the reader shell: their transitions, their descendants'
      and their backdrops' take 0.01 ms. `*` reaches no pseudo-element, and .switch matches
      none of ours: the switch is an input[role=switch] with its thumb on ::before, and a
-     tab's underline is the tab's ::after, so those are listed on their own. */
+     tab's underline is the tab's ::after, so those are listed on their own, as are the
+     content beside a .sidebar (its margin slides) and a sidebar group's chevron. */
   .dialog, .dialog *, .dialog::backdrop,
   .alert-dialog, .alert-dialog *, .alert-dialog::backdrop,
   .command-dialog, .command-dialog *, .command-dialog::backdrop,
@@ -107,7 +172,8 @@
   #sidebar, #sidebar *, #sidebar::backdrop,
   #mobile-sidebar-backdrop, #mobile-sidebar-backdrop *, #mobile-sidebar-backdrop::backdrop,
   input[role=switch], input[role=switch]::before,
-  .tabs > [role='tablist'] > [role='tab']::after {
+  .tabs > [role='tablist'] > [role='tab']::after,
+  .sidebar + *, .sidebar details > summary::after {
     transition-duration: 0.01ms !important;
   }
 

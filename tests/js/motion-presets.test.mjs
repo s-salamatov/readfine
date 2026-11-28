@@ -181,18 +181,36 @@ test('motion springs: each named spring fits its budget and ends at 1 on the rea
   assert.deepEqual(warns, [], 'no console.warn (no createSpring, no string eases)');
 });
 
-test('motion cascade: list-enter animates at most 10 visible children, 20 ms apart, and ends by --t-med-max', () => {
+test('motion cascade: list-enter animates at most 10 visible children, 20 ms apart, holds the rest in view until the last starts, ends by --t-med-max', () => {
   const items = Array.from({ length: 200 }, (_, i) => '<li id="i' + i + '">' + i + '</li>').join('');
   const { w, anime, $ } = load({ body: '<ul id="list" data-motion="list-enter">' + items + '</ul>', setup: (win) => rows(win, 30) });
   const list = $('#list');
   const handle = w.RFMotion.play('list-enter', list);
   assert.ok(handle && typeof handle.stop === 'function' && typeof handle.finished.then === 'function');
-  assert.deepEqual(anime.calls.map((c) => c.target.id), Array.from({ length: 10 }, (_, i) => 'i' + i));
-  assert.deepEqual(anime.calls.map((c) => c.params.delay), [0, 20, 40, 60, 80, 100, 120, 140, 160, 180]);
-  for (const c of anime.calls) {
+  // Rows 0-29 are in view: 10 animate, 20 are held; the 170 out of view get nothing.
+  assert.deepEqual(anime.calls.map((c) => c.target.id), Array.from({ length: 30 }, (_, i) => 'i' + i));
+  const animated = anime.calls.slice(0, 10);
+  assert.deepEqual(animated.map((c) => c.params.delay), [0, 20, 40, 60, 80, 100, 120, 140, 160, 180]);
+  for (const c of animated) {
+    assert.deepEqual(c.keys, ['opacity', 'translate']);
     assert.ok(c.params.duration <= 165, 'each child within --t-fast-max');
     assert.ok(c.params.delay + c.params.duration <= 400, 'the cascade ends by --t-med-max');
   }
+  for (const c of anime.calls.slice(10)) {
+    assert.deepEqual(c.keys, ['opacity']);
+    assert.deepEqual([...c.params.opacity], [0, '1']);
+    assert.equal(c.params.duration, 1);
+    assert.equal(c.params.delay, 180);
+  }
+  assert.equal(w.RFMotion.activeCount(), 30, 'the holds are counted');
+
+  // opts.items: only those elements count, in that order.
+  const some = load({ body: '<ul id="list">' + items + '</ul>', setup: (win) => rows(win, 30) });
+  const picked = [...some.w.document.querySelectorAll('li')].slice(20, 33);
+  assert.ok(some.w.RFMotion.play('list-enter', some.$('#list'), { items: picked }));
+  // 20-29 are in view, 30-32 are not.
+  assert.deepEqual(some.anime.calls.map((c) => c.target), picked.slice(0, 10));
+  assert.deepEqual(some.anime.calls.map((c) => c.params.delay), [0, 20, 40, 60, 80, 100, 120, 140, 160, 180]);
 
   // enter() goes through the same preset; every value it passes is a keyframe array.
   const again = load({ body: '<main id="t"></main>', setup: (win) => rows(win, 30) });
@@ -231,9 +249,11 @@ test('motion engine: every preset follows the five rules', async () => {
   const M = w.RFMotion;
   assert.ok(Object.isFrozen(M.presets));
   const names = Object.keys(M.presets);
-  assert.deepEqual(names.sort(), ['fade-up', 'fade-up-short', 'list-enter', 'pop', 'press', 'press-soft']);
+  assert.deepEqual(names.sort(), ['fade-up', 'fade-up-short', 'flash', 'list-enter', 'pop', 'press', 'press-soft']);
 
-  for (const name of names) {
+  // flash is the one CSS-class preset (its own test below); the rest run on the engine.
+  assert.deepEqual(names.filter((n) => M.presets[n].css), ['flash']);
+  for (const name of names.filter((n) => !M.presets[n].css)) {
     const spec = M.presets[name];
     assert.ok(!('exception' in spec), name + ' has no exception');
     for (const k of spec.keys) assert.ok(KEYS.has(k), name + ' key ' + k);
@@ -401,4 +421,132 @@ test('motion press: one scale call per pointerdown, none on release, skipped tar
   assert.notEqual(one, two);
   assert.equal(one.animations[0].cancelled, 1, 'the first press is cancelled');
   assert.equal(two.params.scale[0], 1, 'the second starts from 1');
+});
+
+test('motion press: starts from the element\'s resting scale and still dips', () => {
+  const log = [];
+  const scales = { swatch: '1.1', plain: 'none' };
+  const { w, anime, $ } = load({
+    anime: stubAnime(log),
+    body: '<button id="swatch">S</button><button id="plain">P</button>',
+    setup(win) {
+      const real = win.getComputedStyle.bind(win);
+      win.getComputedStyle = (el, pseudo) => {
+        const cs = real(el, pseudo);
+        if (!el || !(el.id in scales)) return cs;
+        return new Proxy(cs, {
+          get(target, prop) {
+            if (prop === 'scale') { log.push('read:scale'); return scales[el.id]; }
+            const v = target[prop];
+            return typeof v === 'function' ? v.bind(target) : v;
+          },
+        });
+      };
+    },
+  });
+  pointer(w, $('#swatch'));
+  const [from, dip, rest] = last(anime.calls).params.scale;
+  assert.equal(from, 1.1);
+  assert.ok(Math.abs(dip - 1.034) < 1e-9, 'dip ' + dip);
+  assert.equal(rest, '1.1');
+
+  pointer(w, $('#plain'));
+  assert.deepEqual([...last(anime.calls).params.scale], [1, 0.94, 'none']);
+
+  const one = last(anime.calls);
+  log.length = 0;
+  pointer(w, $('#plain'));
+  assert.equal(one.animations[0].cancelled, 1, 'the first press is cancelled');
+  assert.ok(log.indexOf('cancel:scale') > -1 && log.indexOf('cancel:scale') < log.indexOf('read:scale'), log.join(' '));
+  assert.deepEqual([...last(anime.calls).params.scale], [1, 0.94, 'none'], 'the second starts from rest');
+});
+
+test('motion press: nothing inside #rf-motion-layer is pressed', () => {
+  const { w, anime, $ } = load({
+    body: '<div id="rf-motion-layer"><button id="in">X</button></div><button id="out">Y</button>',
+  });
+  pointer(w, $('#in'));
+  key(w, $('#in'), 'Enter');
+  assert.equal(anime.calls.length, 0);
+  pointer(w, $('#out'));
+  assert.equal(anime.calls.length, 1);
+});
+
+test('motion flash: a CSS-class preset that cleans up after itself', async () => {
+  const timers = new Map();
+  let nextTimer = 0;
+  const { w, anime, $ } = load({
+    body: '<div id="a" class="row"><span id="child"></span></div>',
+    setup(win) {
+      win.setTimeout = (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; };
+      win.clearTimeout = (id) => { timers.delete(id); };
+    },
+  });
+  const M = w.RFMotion;
+  const a = $('#a');
+  w.document.documentElement.setAttribute('data-rf-motion-trace', '');
+  assert.deepEqual({ ...M.presets.flash, keys: [...M.presets.flash.keys] }, { keys: [], budget: 700, frequent: false, css: 'rf-flash' });
+  const end = (target, animationName) => {
+    const e = new w.Event('animationend', { bubbles: true });
+    e.animationName = animationName;
+    target.dispatchEvent(e);
+  };
+
+  const first = M.play('flash', a);
+  assert.ok(first && typeof first.stop === 'function');
+  assert.ok(a.classList.contains('rf-flash'));
+  assert.equal(M.trace.length, 1);
+  assert.equal(M.trace[0].name, 'flash');
+  assert.equal(M.activeCount(), 1);
+  assert.equal(anime.calls.length, 0, 'no engine call');
+  end($('#child'), 'rf-flash');
+  end(a, 'spin');
+  assert.equal(M.activeCount(), 1, 'only its own rf-flash end counts');
+  end(a, 'rf-flash');
+  await first.finished;
+  assert.ok(!a.classList.contains('rf-flash'));
+  assert.equal(M.activeCount(), 0);
+  assert.equal(timers.size, 0, 'the safety timer is cleared');
+
+  // The safety timer, when animationend never comes.
+  const second = M.play('flash', a);
+  assert.deepEqual([...timers.values()].map((t) => t.ms), [800]);
+  [...timers.values()][0].fn();
+  await second.finished;
+  assert.ok(!a.classList.contains('rf-flash'));
+  assert.equal(M.activeCount(), 0);
+
+  // A replay restarts: one live flash, one timer.
+  const removed = [];
+  const remove = a.classList.remove.bind(a.classList);
+  a.classList.remove = (...names) => { removed.push(...names); remove(...names); };
+  M.play('flash', a);
+  const again = M.play('flash', a);
+  assert.ok(removed.includes('rf-flash'));
+  assert.ok(a.classList.contains('rf-flash'));
+  assert.equal(M.activeCount(), 1);
+  assert.equal(timers.size, 1);
+  again.stop();
+  assert.ok(!a.classList.contains('rf-flash'), 'stop removes the class at once');
+  assert.equal(M.activeCount(), 0);
+
+  w.__reduced = true;
+  assert.equal(M.play('flash', a), null);
+  assert.equal(a.getAttribute('class'), 'row');
+});
+
+test('motion layer bridge: _layer is frozen, hidden from keys, REST is \'rest\', vtSwap is false, claim is true once per key', () => {
+  const { w } = load({ body: '<main id="t"></main>' });
+  const M = w.RFMotion;
+  assert.ok(!Object.keys(M).includes('_layer'));
+  const layer = M._layer;
+  assert.ok(Object.isFrozen(layer));
+  assert.deepEqual(Object.keys(layer).sort(), ['REST', 'claim', 'vtSwap']);
+  assert.equal(layer.REST, 'rest');
+  assert.equal(layer.vtSwap(w.document.getElementById('t')), false);
+  assert.equal(layer.claim('presets'), true);
+  assert.equal(layer.claim('presets'), false);
+  assert.equal(layer.claim('other'), true);
+  assert.equal(layer.claim('constructor'), true, 'no inherited keys');
+  assert.throws(() => { 'use strict'; M._layer = null; });
 });

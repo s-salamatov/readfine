@@ -1,5 +1,8 @@
-// Fails when an animation call appears outside static/js/ui/motion.js, or when
-// motion.js breaks its own engine rules (motion design §6.14 invariant 9, §9 item 17).
+// Fails when an animation call appears outside the motion layer, or when the layer breaks
+// its own engine rules (motion design §6.14 invariant 9, §9 item 17).
+//
+// The layer has two home files: static/js/ui/motion.js (the core, every anime.js call and
+// everything View Transition) and static/js/ui/motion-presets.js (presets and wiring).
 //
 // Scope: backend/app/static/js/**/*.js and backend/app/templates/**/*.html, minus the
 // vendored code (static/js/vendor/**: anime, Basecoat) and static/js/htmx.min.js, which
@@ -7,19 +10,28 @@
 // (newlines kept) before matching; in templates JS comments are blanked only inside
 // <script> bodies, so prose and URLs are left alone.
 //
-// Outside motion.js these are reported: anime.<name>(, window.anime, .animate(,
-// startViewTransition, RFMotion.animate(, and RFMotion.play/enter/transition( anywhere
-// but in their ALLOW home; data-rf-vt in templates. Reading RFMotion (reduced(), tokens)
-// is not an animation call. Here and below a call is also seen when written with ?.
-// (el?.animate(, enter?.() or with whitespace or line breaks around the dot or the paren;
-// it is reported at the line where the match starts.
+// Outside the homes these are reported: anime.<name>(, window.anime, .animate(,
+// startViewTransition, RFMotion.animate(, RFMotion.play/enter/transition( anywhere but in
+// their ALLOW home, _shellTransition( outside app.js, any use of RFMotion._layer, taking
+// RFMotion itself as a value of an assignment, initialiser or destructuring (an alias:
+// var m = window.RFMotion; reading its members is fine) and data-rf-vt in templates.
+// Reading RFMotion (reduced(), tokens) is not an animation call. Here and below a call is
+// also seen when written with ?. (el?.animate(, enter?.() or with whitespace or line
+// breaks around the dot or the paren; it is reported at the line where the match starts.
 //
 // Inside motion.js: a persist key, commitStyles, transform keys (x, y, z, translateX…,
 // scaleX…, rotate*, skew*) and .animate( other than waapi.animate(. The legacy
 // RFMotion.animate code between `// rf-motion:legacy-animate start` and `… end`
 // (deleted in s4) is exempt from the key and .animate( rules, with at most one .animate(.
 //
-// Calls through an alias (var m = window.RFMotion; m.play(…)) are not seen.
+// Inside motion-presets.js: the same persist, commitStyles and transform-key rules (no
+// legacy exemption), and every outside rule except those on play, enter, _layer and
+// aliases. All engine calls stay in motion.js, so anime.<name>(, window.anime, any waapi
+// and any .animate( are reported there too.
+//
+// Not seen: computed access (window['RFMotion'], m[name](…)), RFMotion handed on without
+// an = right before it (an argument, an object property, a || or ?: operand) and an alias
+// of one member (var p = RFMotion.play; p(…)).
 //
 // Usage: node scripts/check-motion-calls.mjs
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -30,6 +42,8 @@ import { functionSpan } from './check-colours.mjs';
 const JS = 'backend/app/static/js';
 const T = 'backend/app/templates';
 export const MOTION = `${JS}/ui/motion.js`;
+export const PRESETS = `${JS}/ui/motion-presets.js`;
+export const HOMES = Object.freeze([MOTION, PRESETS]);
 export const APP = `${JS}/app.js`;
 
 export const SHELL_KEYS = Object.freeze([
@@ -40,15 +54,14 @@ export const SHELL_KEYS = Object.freeze([
   'deeplink-detail-open:off',
 ]);
 
-// Every animation call allowed outside motion.js, with its upper bound.
+// Every animation call allowed outside the layer, with its upper bound.
 export const ALLOW = Object.freeze([
   { path: APP, rule: 'rfmotion-transition', max: 1, within: '_shellTransition', reason: 'inv. 9: the one View Transition call, inside the shell helper' },
   { path: APP, rule: 'shell-transition', max: 6, keys: SHELL_KEYS, reason: 'inv. 9: six helper calls from the §6.6.1 table, keyed by a listed literal or a two-literal ternary' },
-  { path: `${JS}/ui/read.js`, rule: 'rfmotion-play', names: ['swipe-snap'], reason: 'inv. 9: the swipe snap-back (s2)' },
+  { path: `${JS}/ui/read.js`, rule: 'rfmotion-play', max: 1, names: ['swipe-snap'], reason: 'inv. 9: the swipe snap-back (s2)' },
   { path: `${JS}/feeds-settings.js`, rule: 'rfmotion-play', names: ['flash'], reason: 'inv. 9: the moved-folder flash (s4)' },
   { path: `${T}/dev/ui.html`, rule: 'rfmotion-play', reason: 'inv. 9: the /dev/ui gallery Replay buttons' },
   { path: `${T}/dev/ui.html`, rule: 'rfmotion-enter', reason: 'inv. 9: the /dev/ui gallery' },
-  { path: `${JS}/ui/read.js`, rule: 'animate-call', max: 1, until: 's2', reason: 'transitional: snapBack still uses RFMotion.animate through an alias' },
   { path: `${JS}/feeds-settings.js`, rule: 'rfmotion-animate', max: 1, until: 's4', reason: 'transitional: the folder flash still uses RFMotion.animate' },
 ]);
 
@@ -68,8 +81,18 @@ const OUTSIDE = [
   ['rfmotion-play', rfMotion('play')],
   ['rfmotion-enter', rfMotion('enter')],
   ['rfmotion-transition', rfMotion('transition')],
+  // RFMotion itself on the right of an =: not a comparison, and not followed by a member
+  // access, a call, a comparison, && or a ternary ? (?? still hands RFMotion on).
+  ['rfmotion-alias', re(String.raw`(?<![=!<>])=\s*(?:(?:window|globalThis|self)${DOT})?RFMotion\b(?!\s*(?:\?(?!\?)|\.|\[|\(|[=!]=|&&))`)],
+  ['rfmotion-layer', re(String.raw`\bRFMotion${DOT}_layer\b`)],
 ];
-const SHELL_CALL = re(String.raw`(?<![\w$.])(function\s+)?_shellTransition${CALL}`);
+// motion-presets.js: the outside rules it is exempt from, and the one it adds.
+const PRESETS_EXEMPT = new Set(['rfmotion-play', 'rfmotion-enter', 'rfmotion-alias', 'rfmotion-layer']);
+const PRESETS_RULES = [
+  ...OUTSIDE.filter(([rule]) => !PRESETS_EXEMPT.has(rule)),
+  ['waapi-call', /\bwaapi\b/g],
+];
+const SHELL_CALL = re(String.raw`(?<![\w$])(function\s+)?_shellTransition${CALL}`);
 const VT_ATTR = /\bdata-rf-vt\b/g;
 
 const PERSIST = /(?<![\w$])['"]?persist['"]?\s*:/g;
@@ -171,11 +194,11 @@ function shellKeyOk(arg, keys) {
   return Boolean(m && keys.includes(literal(m[2])) && keys.includes(literal(m[3])));
 }
 
-function outsideHits(path, text, allow, push) {
+function outsideHits(path, text, allow, push, rules = OUTSIDE) {
   const entries = allow.filter((a) => a.path === path);
   const seen = new Map();
   const found = [];
-  for (const [rule, re] of OUTSIDE) for (const m of text.matchAll(re)) found.push({ rule, index: m.index, end: m.index + m[0].length });
+  for (const [rule, re] of rules) for (const m of text.matchAll(re)) found.push({ rule, index: m.index, end: m.index + m[0].length });
   found.sort((a, b) => a.index - b.index);
   for (const f of found) {
     const homes = entries.filter((a) => a.rule === f.rule);
@@ -201,8 +224,17 @@ function outsideHits(path, text, allow, push) {
       if (n === shell.max + 1) push(m.index, 'shell-transition-count');
       if (!shellKeyOk(firstArgument(text, m.index + m[0].length - 1), shell.keys)) push(m.index, 'shell-transition-key');
     }
+  } else {
+    for (const m of text.matchAll(SHELL_CALL)) push(m.index, 'shell-transition-outside');
   }
   if (path.startsWith(`${T}/`)) for (const m of text.matchAll(VT_ATTR)) push(m.index, 'data-rf-vt');
+}
+
+// persist, commitStyles and transform keys, in both homes; fenced(index) exempts a key.
+function styleHits(text, push, fenced = () => false) {
+  for (const m of text.matchAll(PERSIST)) push(m.index, 'persist');
+  for (const m of text.matchAll(COMMIT)) push(m.index, 'commit-styles');
+  for (const m of text.matchAll(TRANSFORM_KEY)) if (!fenced(m.index)) push(m.index, 'transform-key');
 }
 
 function engineHits(raw, text, push) {
@@ -210,9 +242,7 @@ function engineHits(raw, text, push) {
   const end = start < 0 ? -1 : raw.indexOf(FENCE_END, start);
   if (start >= 0 && end < 0) push(start, 'legacy-fence-unterminated');
   const fenced = (i) => end >= 0 && i > start && i < end;
-  for (const m of text.matchAll(PERSIST)) push(m.index, 'persist');
-  for (const m of text.matchAll(COMMIT)) push(m.index, 'commit-styles');
-  for (const m of text.matchAll(TRANSFORM_KEY)) if (!fenced(m.index)) push(m.index, 'transform-key');
+  styleHits(text, push, fenced);
   let inFence = 0;
   for (const m of text.matchAll(ENGINE_ANIMATE)) {
     if (fenced(m.index) && ++inFence <= 1) continue;
@@ -227,8 +257,13 @@ export function motionCallHits(files, allow = ALLOW) {
     const text = blankComments(path, file.text);
     const found = [];
     const push = (index, rule) => found.push({ index, rule });
-    if (path === MOTION) engineHits(file.text, text, push);
-    else outsideHits(path, text, allow, push);
+    if (path === MOTION) {
+      engineHits(file.text, text, push);
+      for (const m of text.matchAll(SHELL_CALL)) push(m.index, 'shell-transition-outside');
+    } else if (path === PRESETS) {
+      styleHits(text, push);
+      outsideHits(path, text, allow, push, PRESETS_RULES);
+    } else outsideHits(path, text, allow, push);
     found.sort((a, b) => a.index - b.index);
     for (const f of found) hits.push({ path, line: lineOf(text, f.index), rule: f.rule });
   }
