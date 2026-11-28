@@ -269,46 +269,85 @@ readfine.app.
 - Basecoat's `vega.css` (imported in full by `input.css`) also skins components that are
   not imported (`.accordion`, `.avatar`, `.table`, `.progress`, …). Do not rely on these
   classes; `.table` now also shadows the Tailwind `table` display utility
-- Motion ([motion design](docs/arh-w-dev/designs/2026-11-28-motion-design.md)): animation
-  calls belong in `static/js/ui/motion.js` (`window.RFMotion`), where presets go through
-  `anime.waapi.animate` (anime.js 4.5.0; no direct `Element.animate`). New motion is a
-  preset and its wiring in `motion.js`, with markup opting in through `data-motion`; a
-  `RFMotion.play/enter/transition` call anywhere else needs an `ALLOW` entry in
-  `scripts/check-motion-calls.mjs`. `play(name, target)` returns `null` and writes nothing
-  under reduced motion, in a hidden tab or without `anime.waapi`, so state never waits for
-  an animation
-- Five engine rules: the instance is reverted on complete; keyframes are arrays; the last
-  frame is the rest value (own animations of that element sharing a key stop first;
-  `opacity` is skipped during a CSS opacity transition); no `persist`; stop with native
-  `cancel()` (`complete()` as fallback). Keys: `opacity`, `scale`, `translate`
-  (`transform` and `visibility` only in a preset with `exception: 'visibility'`)
+- Motion ([motion design](docs/arh-w-dev/designs/2026-11-28-motion-design.md)): the layer
+  is two deferred files, `static/js/ui/motion.js` (`window.RFMotion`) and then
+  `static/js/ui/motion-presets.js`. `motion.js` holds the engine, every anime.js call
+  (`anime.waapi.animate`, 4.5.0; no direct `Element.animate`), the core presets, presses
+  and everything View Transition. `motion-presets.js` holds the other presets and their
+  wiring, and reaches the core through the public `RFMotion` members and `RFMotion._layer`
+  (frozen, non-enumerable `{REST, vtSwap, claim}`; no other module uses it). New motion is
+  a preset and its wiring in the layer. `play(name, target, opts)` returns `null` and
+  writes nothing under reduced motion, in a hidden tab or without `anime.waapi`, so state
+  never waits for an animation
+- Five engine rules: the instance is reverted on complete (a native finish is turned into
+  a native `cancel()`, because anime's finish handler commits styles); keyframes are
+  arrays; the last frame is the rest value (`play` first stops the target's own animations
+  that share a key; `opacity` is skipped during a CSS opacity transition); no `persist`;
+  stop with native `cancel()` (`complete()` as fallback). Keys: `opacity`, `scale`,
+  `translate` (`transform` and `visibility` only in a preset with
+  `exception: 'visibility'`)
 - A preset is `RFMotion.definePreset(name, {keys, budget, frequent, exception?, build})`;
   `build(target, opts)` returns steps `{target, frames, duration, delay, ease}` whose
   frame lists end at `'rest'` (except `visibility`). `budget` is at most `--t-slow`, or
   `--t-fast-max` when `frequent`. `list-enter` cascades the first `--rf-stagger-max` (10)
-  children in view; the others are not animated and show at once
-- Markup: `data-motion="fade-up|fade-up-short|pop|list-enter"` (played on
-  `htmx:afterSwap`, marked `data-motion-done`; so far only `/dev/ui` uses it);
-  `data-motion-press="off|soft"` tunes the press; `data-rf-motion-trace` on `<html>` fills
-  `RFMotion.trace` for tests. Presses are automatic (`pointerdown`, Enter, Space; nothing
-  on release, never `preventDefault`) and skip disabled controls, form fields, inline
-  elements and swipe rows (`data-rf-swipe`)
-- `scripts/check-motion-calls.mjs` (in `check:sources` and CI) rejects animation calls
-  outside `motion.js`, apart from its bounded allow list; transitional until later motion
-  stages: one `.animate(` in `ui/read.js`, one `RFMotion.animate(` in `feeds-settings.js`
-  (the fenced legacy path, not for new code). Known limit: calls through an alias or
-  computed access are not seen
+  items in view; further items in view stay invisible until the last of those starts.
+  `flash` is the CSS class `.rf-flash`, not an anime preset
+- anime registers `--translate*`, `--scale*`, `--rotate*`, `--skew*` and `--perspective`
+  with `CSS.registerProperty` (`inherits: false`) on first use; do not name custom
+  properties so
+- Entrances are wired in `motion-presets.js`: a new list view and loaded-more rows
+  cascade, the article panel and inline article fade up, j/k flashes the row, and
+  `data-motion="fade-up|fade-up-short|pop|list-enter"` (so far only `/dev/ui` uses it)
+  plays on arrival or reveal. Played elements are marked `data-motion-done`. Background
+  refreshes, same-id replacements, out-of-band nodes and View Transition swaps play no
+  entrance (a finished AI block still fades up). `settle:0ms` is added to the swaps of the
+  inline article, of an AI poll block and of the AI block a new summary is about to mark
+  busy, and to an article swap that opens in a View Transition
+- Opt-in hooks: `data-motion-flip` (like `#article-list`: when a child is removed or
+  hidden, its siblings slide into place), `data-motion-count` (a changed number pops),
+  `data-motion-skip` (no entrance inside; `RFMotion.enter` ignores it),
+  `data-motion-press="off|soft"`, `data-motion-transition` (a swap target that may open
+  in a View Transition; on `#article-detail`), and `data-rf-motion-trace` on `<html>`
+  (fills `RFMotion.trace` for tests)
+- Presses are automatic (`pointerdown`, Enter, Space; nothing on release, never
+  `preventDefault`). They start from the element's resting scale and skip disabled
+  controls, form fields, forms, inline elements, `#rf-motion-layer` and a row
+  while it is being swiped (`data-rf-swipe`)
+- Star, read and archive state changes animate only from `articleStarChanged`, `articleReadChanged` and
+  `articleArchiveChanged`; counters only from their observed number. The layer never
+  writes text or structure into elements other code owns (`app.js` reads badge counts
+  from `textContent`). Its temporary nodes (star particles only) live in the inert
+  `#rf-motion-layer`. `read.js` fires `rf:swipearmed` (`{dir}`, on the row) when a drag
+  reaches the commit threshold and plays `swipe-snap` on release
 - Screen to screen uses cross-document View Transitions (`styles/motion.css`, declared only
-  under `prefers-reduced-motion: no-preference`, capped at `--t-fast-max`)
+  under `prefers-reduced-motion: no-preference`, capped at `--t-fast-max`). On `pageswap`,
+  a dialog closed but still fading sets `data-rf-vt-leaving` on `<html>` (removed on
+  `pageshow`), which keeps the shell from being painted over it
+- In-document View Transitions go through the `document.startViewTransition` wrapper in
+  `motion.js`. Only it sets `html[data-rf-vt]` (`detail`, `shell-open`, `shell-close`);
+  templates never carry it. `detail` is a real click on a list row or story member in
+  three columns, at most one per 300 ms. If a newer detail swap arrives before the browser
+  has run the held one, the older is flushed first. `app.js` changes the full-screen
+  shell classes through `_shellTransition(key, fn)` (keys such as
+  `mobile-detail-open:on`): `fn` runs inside a transition, later unless motion is reduced
+  or unsupported; calls with the same key before then fold into one, and
+  `htmx:beforeSwap` or `keydown` flushes it. History calls stay outside `fn`
+- `scripts/check-motion-calls.mjs` (in `check:sources` and CI) rejects animation calls
+  outside the two layer files, apart from its bounded `ALLOW` list (among them one
+  `play('swipe-snap', …)` in `ui/read.js`, at most six `_shellTransition` calls in
+  `app.js`, each keyed by one of five listed keys or a ternary of two, and the legacy
+  `RFMotion.animate` in `feeds-settings.js` until s4; the fenced legacy path is not for
+  new code). `motion-presets.js` may use `play`, `enter`, `_layer` and aliases of
+  `RFMotion`, but no anime, `.animate(` or View Transition call. Elsewhere, assigning
+  `RFMotion` itself to a name is rejected. Not seen: computed access, `RFMotion` passed
+  on without `=`, an alias of one member
 - Reduced-motion CSS for motion lives unlayered in `styles/motion.css` (part of it was in
   `input.css`'s `@layer utilities`, so a layered `!important` transition now beats it).
   Basecoat overlays and `[data-motion]` get 0.01 ms, never `transition: none` (Basecoat
   waits for `transitionend`)
-- Browser tests await `RFMotion.idle()` before screenshots and measurements. E2E database:
-  `sh scripts/motion-e2e-db.sh` (needs docker and `uv`; starts or reuses a throwaway
-  PostgreSQL on `127.0.0.1:4253` and migrates it)
-- The motion layer never writes `textContent` of elements other code owns (`app.js` reads
-  badge counts from it)
+- The e2e motion specs and the visual harness await `RFMotion.idle()` before screenshots
+  and measurements. E2E database: `sh scripts/motion-e2e-db.sh` (needs docker and `uv`;
+  starts or reuses a throwaway PostgreSQL on `127.0.0.1:4253` and migrates it)
 - **WR2-F2:** an element carries exactly one of `hidden` or an unprefixed display class. A
   runtime toggle swaps both, never just `hidden`
 - **WR2-F3:** Tailwind 4 preflight makes `[hidden]` `display:none !important`. An element
