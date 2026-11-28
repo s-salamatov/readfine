@@ -2,8 +2,8 @@
    cap, the cross-document and in-document transitions, the particle layer, the exits of Basecoat's overlays retuned to our
    tokens, closing overlays that stop catching the pointer at once, the colour flash and
    the reduced-motion reset. The duration and easing tokens live in tokens.css. JS motion
-   goes through static/js/ui/motion.js (window.RFMotion: presets, presses, enter), which
-   follows the same budgets.
+   goes through static/js/ui/motion.js (window.RFMotion: presets, presses, enter) and
+   ui/motion-presets.js (stage 2 presets), which follow the same budgets.
 
    Budgets: frequent actions within --t-fast-max, panels within --t-med-max, nothing past
    --t-slow. The one exception is input.css's .row-just-saved: a 2 s colour fade, no

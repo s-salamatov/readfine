@@ -803,8 +803,8 @@
   // rf-motion:legacy-animate start
   //
   // RFMotion.animate / RFMotion.stagger: the JS-engine path, kept with its contract
-  // until its last callers move to RFMotion.play (read.js in s2, feeds-settings.js in
-  // s4), then removed. Under reduced motion (or without anime.js) the end state is set
+  // until its last caller, feeds-settings.js, moves to RFMotion.play (s4), then
+  // removed. Under reduced motion (or without anime.js) the end state is set
   // at once; every timing key is capped so the animation ends by --t-slow.
 
   // Keys anime.js reads as timing or callbacks, never as animated properties.

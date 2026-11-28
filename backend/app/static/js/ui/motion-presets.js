@@ -2,10 +2,11 @@
 // docs/arh-w-dev/designs/2026-11-28-motion-design.md, §6.1): the stage 2 presets and
 // their wiring. A classic script, loaded deferred right after ui/motion.js.
 //
-// It talks to the core only through RFMotion.play, definePreset, reduced and tokens and
-// through the layer-internal bridge RFMotion._layer { REST, vtSwap, claim }. All engine
+// It talks to the core only through RFMotion.play, definePreset, reduced, tokens and
+// springEase and through the layer-internal bridge RFMotion._layer { REST, vtSwap, claim }. All engine
 // calls stay in motion.js. It writes no text and no structure into elements other code
-// owns; data-motion-done is its only mark (§6.14 invariant 6).
+// owns; apart from its own
+// #rf-motion-layer, data-motion-done is its only mark (§6.14 invariant 6).
 //
 // Sections, in order:
 //   swap bookkeeping, entrances   §6.4.1, §6.7 (skeleton), §6.9
