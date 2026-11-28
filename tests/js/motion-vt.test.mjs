@@ -258,3 +258,39 @@ test('motion vt: pageswap marks html while a closed dialog is still on screen, a
   w.dispatchEvent(new w.Event('pageshow'));
   assert.equal(html.hasAttribute('data-rf-vt-leaving'), false);
 });
+
+test('motion vt: transition with instant runs the update at once without a transition, flushing a pending one and skipping the current one', async () => {
+  const { w, calls, scope } = load();
+  const ran = [];
+  const go = (name, key, instant) => w.RFMotion.transition(() => ran.push(name), { key, scope: 'shell-close', instant });
+
+  go('alone', 'a:off', true);
+  assert.deepEqual(ran, ['alone'], 'synchronous');
+  assert.equal(calls.length, 0, 'no view transition');
+  assert.equal(scope(), null);
+
+  // Another key is pending: its update goes in first, its transition is skipped.
+  go('pending', 'a:on');
+  go('now', 'a:off', true);
+  assert.deepEqual(ran, ['alone', 'pending', 'now']);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].skipped >= 1);
+  await tick();
+  assert.deepEqual(ran, ['alone', 'pending', 'now'], 'the browser\'s late call runs nothing twice');
+
+  // The same key is pending: that update is this one, run once and now.
+  ran.length = 0;
+  go('first', 'b:off');
+  go('second', 'b:off', true);
+  assert.deepEqual(ran, ['first']);
+  assert.ok(calls[1].skipped >= 1);
+  await tick();
+  assert.deepEqual(ran, ['first']);
+
+  // A transition still animating is skipped.
+  go('animating', 'c:on');
+  await tick();
+  go('close', 'c:off', true);
+  assert.equal(calls[2].skipped, 1);
+  assert.equal(calls.length, 3);
+});

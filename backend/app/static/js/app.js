@@ -1016,11 +1016,16 @@ if (document.readyState === 'loading') {
 // changed by the reader's own navigation goes through here (motion design §6.6.1). With
 // the motion layer, fn runs inside a View Transition, a frame or so later; calls with the
 // same key before then fold into one. Without the layer, and under reduced motion, fn
-// runs at once. History calls and answers to the caller stay outside fn.
-function _shellTransition(key, fn) {
+// runs at once. So it does with instant, set for a popstate the browser has animated
+// itself (hasUAVisualTransition, the iOS edge swipe): a transition of ours would bring
+// the old screen back to move it away a second time. History calls and answers to the
+// caller stay outside fn.
+function _shellTransition(key, fn, instant) {
   var scope = /:on$/.test(key) ? 'shell-open' : 'shell-close';
   if (window.RFMotion && typeof window.RFMotion.transition === 'function') {
-    window.RFMotion.transition(fn, { key: key, scope: scope });
+    var opts = { key: key, scope: scope };
+    if (instant) opts.instant = true;
+    window.RFMotion.transition(fn, opts);
   } else {
     fn();
   }
@@ -1059,14 +1064,14 @@ function _initDeeplinkDetail() {
 
 // Emptied as well as lowered, for the same reason as the story overlay: the hidden
 // panel would otherwise go on answering for the open article.
-function _closeDeeplinkDetail() {
+function _closeDeeplinkDetail(instant) {
   if (!document.documentElement.classList.contains('deeplink-detail-open')) return false;
   _shellTransition('deeplink-detail-open:off', function () {
     if (window._dwellSend) window._dwellSend();
     document.documentElement.classList.remove('deeplink-detail-open');
     var panel = document.getElementById('article-detail');
     if (panel) panel.innerHTML = '';
-  });
+  }, instant);
   return true;
 }
 window._closeDeeplinkDetail = _closeDeeplinkDetail;
@@ -1419,7 +1424,7 @@ function _openStoryMember(link, id) {
 // member left behind in a hidden panel would answer for the article the reader is
 // actually on. Dwell is flushed before that and re-armed after, else the rest of the
 // reading session on the underlying article is lost.
-function _closeStoryOverlay() {
+function _closeStoryOverlay(instant) {
   if (!document.documentElement.classList.contains('story-detail-open')) return false;
   _shellTransition('story-detail-open:off', function () {
     if (window._dwellSend) window._dwellSend();
@@ -1427,7 +1432,7 @@ function _closeStoryOverlay() {
     var panel = document.getElementById('article-detail');
     if (panel) panel.innerHTML = '';
     if (window._dwellResume) window._dwellResume();
-  });
+  }, instant);
   return true;
 }
 window._closeStoryOverlay = _closeStoryOverlay;
@@ -1445,8 +1450,8 @@ document.addEventListener('click', function (e) {
 window.addEventListener('popstate', function (e) {
   var state = e.state || {};
   if (state.storyDetailOpen || state.deeplinkDetailOpen) return;
-  _closeStoryOverlay();
-  _closeDeeplinkDetail();
+  _closeStoryOverlay(e.hasUAVisualTransition === true);
+  _closeDeeplinkDetail(e.hasUAVisualTransition === true);
 });
 
 // The read button and the set-read endpoint carry the same answer as the scroll batch:
@@ -3798,7 +3803,7 @@ document.body.addEventListener('htmx:confirm', function (e) {
     if (document.documentElement.classList.contains('mobile-detail-open') !== !!state.mobileDetailOpen) {
       _shellTransition(state.mobileDetailOpen ? 'mobile-detail-open:on' : 'mobile-detail-open:off', function () {
         document.documentElement.classList.toggle('mobile-detail-open', !!state.mobileDetailOpen);
-      });
+      }, e.hasUAVisualTransition === true);
     }
   });
 

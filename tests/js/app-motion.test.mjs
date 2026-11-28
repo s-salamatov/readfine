@@ -23,6 +23,11 @@ async function load(body, { bucket, layout, detailMode = null }) {
     before(win) {
       win.RFMotion = {
         transition(fn, opts) {
+          if (opts.instant) {
+            log.push(`instant ${opts.key}`);
+            fn();
+            return;
+          }
           log.push(`transition ${opts.key} ${opts.scope}`);
           Promise.resolve().then(fn);
         },
@@ -185,4 +190,45 @@ test('app motion: closing the story and deep-link overlays returns synchronously
   assert.deepEqual(log.slice(1), ['dwell class=true panel=true'], 'no resume for a deep link');
   assert.equal(state('deeplink-detail-open'), 'class=false panel=false');
   assert.equal(w._closeDeeplinkDetail(), false);
+});
+
+// iOS edge swipe back: the browser has already animated the page away, so a transition of
+// ours would bring the article back and slide it out a second time.
+const popUA = (w, state = null) => {
+  const event = new w.PopStateEvent('popstate', { state });
+  // jsdom has no hasUAVisualTransition.
+  Object.defineProperty(event, 'hasUAVisualTransition', { value: true });
+  w.dispatchEvent(event);
+};
+
+test('app motion: a popstate the browser already animated changes the phone shell class at once, with no view transition', async () => {
+  const { w, log, has } = await load(detail(7), { bucket: 'small', layout: '1' });
+  w.document.documentElement.classList.add('mobile-detail-open');
+  log.length = 0;
+  popUA(w);
+  assert.equal(has('mobile-detail-open'), false, 'synchronous');
+  assert.deepEqual(log, ['instant mobile-detail-open:off']);
+  log.length = 0;
+  popUA(w, { mobileDetailOpen: true });
+  assert.equal(has('mobile-detail-open'), true, 'forward too');
+  assert.deepEqual(log, ['instant mobile-detail-open:on']);
+});
+
+test('app motion: a popstate the browser already animated closes the story and deep-link overlays at once', async () => {
+  const { w, log, has } = await load(detail(7), { bucket: 'medium', layout: '2' });
+  const panel = w.document.getElementById('article-detail');
+  const state = (name) => `class=${has(name)} panel=${panel.innerHTML !== ''}`;
+  for (const [name, expected] of [
+    ['story-detail-open', ['instant story-detail-open:off', 'dwell class=true panel=true', 'resume class=false panel=false']],
+    ['deeplink-detail-open', ['instant deeplink-detail-open:off', 'dwell class=true panel=true']],
+  ]) {
+    w._dwellSend = () => { log.push(`dwell ${state(name)}`); };
+    w._dwellResume = () => { log.push(`resume ${state(name)}`); };
+    w.document.documentElement.classList.add(name);
+    panel.innerHTML = '<article></article>';
+    log.length = 0;
+    popUA(w);
+    assert.equal(state(name), 'class=false panel=false', `${name}: synchronous`);
+    assert.deepEqual(log, expected);
+  }
 });

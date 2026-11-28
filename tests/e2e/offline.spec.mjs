@@ -913,10 +913,11 @@ test.describe.serial('logout and accounts', () => {
     expect((await context.request.get('/app', { maxRedirects: 0 })).status()).toBe(200);
     // What the server-rendered app (the session is still valid) looked like while the
     // replay ran, recorded by the page itself: once parsed, before any deferred script
-    // (logout-guard.js alone has hidden it), and again when it is left. Not at
-    // DOMContentLoaded: page.js posts the logout before that and may leave for /login
-    // first (and WebKit then fires no pagehide either). The worker's launch page, also
-    // at /app and first in line, has no signed-in reader and is not sampled.
+    // (logout-guard.js alone has hidden it), at DOMContentLoaded, after them, and again
+    // when it is left. DOMContentLoaded may never fire: page.js posts the logout before
+    // it and may leave for /login first (and WebKit then fires no pagehide either), so
+    // only the readyState sample is certain. The worker's launch page, also at /app and
+    // first in line, has no signed-in reader and is not sampled.
     await page.addInitScript(() => {
       if (location.pathname !== '/app') return;
       const sample = () => {
@@ -930,6 +931,7 @@ test.describe.serial('logout and accounts', () => {
         sessionStorage.setItem('rf-e2e-replay', JSON.stringify(seen));
       };
       document.addEventListener('readystatechange', sample);
+      document.addEventListener('DOMContentLoaded', sample);
       window.addEventListener('beforeunload', sample);
     });
     await page.goto('/app');

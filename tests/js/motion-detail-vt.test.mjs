@@ -260,3 +260,18 @@ test('motion detail vt: an answer that arrives before the transition ran its upd
   assert.equal(t.$('article-detail').textContent, 'second', 'the newer answer stays');
   assert.equal(skipped, 1, 'the older transition is skipped');
 });
+
+// htmx dispatches htmx:beforeTransition on the requesting element. Once that has left the
+// document the event never reaches the layer, so neither the veto nor the scope would run.
+test('motion detail vt: a row removed before the response gets no transition override', async () => {
+  for (const id of ['own', 'bare']) {
+    const t = await load();
+    t.trust(t.$(id));
+    t.$(id).remove();
+    await t.reply();
+    assert.deepEqual(t.swaps, [undefined], id + ': no override');
+    assert.equal(t.calls.length, 0, id + ': no unscoped, unvetoed transition');
+    assert.equal(t.$('article-detail').textContent, 'A', id + ': the swap happens');
+    assert.equal(t.w.RFMotion._layer.vtSwap(t.$('article-detail')), false, id + ': entrances stay on');
+  }
+});

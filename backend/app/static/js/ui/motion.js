@@ -659,18 +659,24 @@
   document.addEventListener('htmx:afterSettle', dropScope, true);
   document.addEventListener('htmx:swapError', dropScope, true);
 
-  // transition(update, { key, scope }) -> the transition. Under reduced motion or without
-  // the API, update runs at once. Otherwise it runs once, when the browser calls it; until
-  // then a call with the same key is folded into this one (its update is not called), and
-  // any other call first runs this update, then replaces the transition.
+  // transition(update, { key, scope, instant }) -> the transition. Under reduced motion or
+  // without the API, update runs at once. Otherwise it runs once, when the browser calls
+  // it; until then a call with the same key is folded into this one (its update is not
+  // called), and any other call first runs this update, then replaces the transition.
+  // instant: no transition for this change. A pending update runs now, a transition still
+  // animating is skipped, and update runs at once unless it was the pending one.
   function transition(update, opts) {
     var key = opts && opts.key;
-    if (pending && !pending.done && key !== undefined && pending.key === key && !reduced()) return pending.vt;
+    var instant = !!(opts && opts.instant);
+    var same = !!(pending && !pending.done && key !== undefined && pending.key === key && !reduced());
+    if (same && !instant) return pending.vt;
     var skipped = flush();
-    if (reduced() || typeof document.startViewTransition !== 'function') {
+    if (same) return skipped;
+    if (!instant && (reduced() || typeof document.startViewTransition !== 'function')) {
       return standIn(Promise.resolve(update()));
     }
     if (current && current !== skipped && typeof current.skipTransition === 'function') current.skipTransition();
+    if (instant) return standIn(Promise.resolve(update()));
     var job = { key: key, vt: null, done: false, result: undefined };
     job.run = function () {
       if (job.done) return job.result;
@@ -711,7 +717,9 @@
 
   function detailAllowed(elt) {
     var root = document.documentElement;
-    return !!elt && elt.nodeType === 1 && elt.matches(DETAIL_FROM)
+    // Connected: htmx dispatches htmx:beforeTransition on the requester, so one that has
+    // left the document would get a transition that neither the veto nor the scope sees.
+    return !!elt && elt.nodeType === 1 && elt.isConnected && elt.matches(DETAIL_FROM)
       && root.getAttribute('data-layout') === '3' && root.getAttribute('data-bucket') !== 'small'
       && !reduced() && !document.hidden && typeof document.startViewTransition === 'function'
       && trustedBy.get(elt) === true

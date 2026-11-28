@@ -331,7 +331,10 @@ readfine.app.
   shell classes through `_shellTransition(key, fn)` (keys such as
   `mobile-detail-open:on`): `fn` runs inside a transition, later unless motion is reduced
   or unsupported; calls with the same key before then fold into one, and
-  `htmx:beforeSwap` or `keydown` flushes it. History calls stay outside `fn`
+  `htmx:beforeSwap` or `keydown` flushes it. A popstate with `hasUAVisualTransition` (the
+  iOS edge swipe) passes `instant`: no transition, `fn` runs at once. History calls stay
+  outside `fn`. A row or member that left the document before its response gets no
+  `detail` transition (htmx would dispatch its veto on the detached element)
 - `scripts/check-motion-calls.mjs` (in `check:sources` and CI) rejects animation calls
   outside the two layer files, apart from its bounded `ALLOW` list (among them one
   `play('swipe-snap', …)` in `ui/read.js`, at most six `_shellTransition` calls in
