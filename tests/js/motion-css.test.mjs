@@ -135,6 +135,12 @@ test('motion css: Basecoat components and shell get 0.01 ms under reduced motion
   }
 });
 
+test('motion css: under reduced motion popover content takes its visibility from the popover at once', () => {
+  // Basecoat focuses an [autofocus] field on the popover's transitionend. A descendant that
+  // transitions the visibility it inherits is still hidden then (WebKit), so no focus.
+  assert.equal(declsFor(motionRules().filter(isReduced), '[data-popover] *')['transition-property'], 'opacity !important');
+});
+
 test('motion css: the cross-document transition is declared only under no-preference and capped', () => {
   const all = [...motionRules(), ...inputRules()];
   const vt = all.filter((r) => r.selectors.includes('@view-transition'));
@@ -326,6 +332,17 @@ test('motion css: sidebar folds and the admin sidebar run on tokens, overriding 
   for (const sel of ['#sidebar *', '.sidebar *', '.sidebar + *']) {
     assert.equal(declsFor(reduced, sel)['transition-duration'], '0.01ms !important', sel);
   }
+});
+
+test('motion css: the phone sidebar leaves transform and visibility to sidebar-sheet inside no-preference only', () => {
+  // mobile_bars.html (frozen with the snapshot) transitions both on the sheet, closed and
+  // open. A CSS transition outranks a script animation, so it would hide sidebar-sheet and
+  // hand it a mid-transition rest value.
+  const bars = read('backend', 'app', 'templates', 'app', 'partials', 'mobile_bars.html');
+  assert.match(bars, /transition: transform 200ms ease, visibility 0s linear 200ms;/);
+  assert.match(bars, /transition: transform 200ms ease, visibility 0s;/);
+  // !important: the open rule there outweighs a selector of ours without it.
+  onlyNoPreference(motionRules(), "html[data-bucket='small'][data-sidebar-mode='hideable-up'] #sidebar", { transition: 'none !important' });
 });
 
 test('motion tokens: new motion tokens exist, durations unchanged, the dead folder flash is gone', () => {

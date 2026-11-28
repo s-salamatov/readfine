@@ -8,7 +8,8 @@
    Stage 3 (§6.4.2, §6.5): an open dialog, palette or sheet leaves the property that
    panel-in moves out of its transition; a sheet closes natively (ui/dialog.js) and leaves
    on tokens; menus open with the overshoot curve; toast-in replaces Basecoat's toast
-   keyframes; sidebar folds and the admin sidebar run on tokens.
+   keyframes; sidebar-sheet replaces the phone sidebar's transition; sidebar folds and the
+   admin sidebar run on tokens.
 
    Budgets: frequent actions within --t-fast-max, panels within --t-med-max, nothing past
    --t-slow. The one exception is input.css's .row-just-saved: a 2 s colour fade, no
@@ -157,6 +158,12 @@
   /* toast-in replaces Basecoat's toast-up keyframes. */
   .toaster .toast { animation: none; }
 
+  /* The phone sidebar hands transform and visibility to sidebar-sheet. A CSS transition
+     outranks a script animation: mobile_bars.html's 200 ms one held the sheet off screen
+     for the whole spring, then let it pop in. !important, since the open rule there
+     outweighs this selector. */
+  html[data-bucket='small'][data-sidebar-mode='hideable-up'] #sidebar { transition: none !important; }
+
   /* The reader sidebar's folds and their chevrons (app/partials/sidebar.html sets 200 ms
      in @layer utilities, which this unlayered rule overrides). */
   #sidebar .collapsible,
@@ -225,6 +232,11 @@
   .sidebar + *, .sidebar details > summary::after {
     transition-duration: 0.01ms !important;
   }
+
+  /* A popover's content takes the visibility it inherits at once. Basecoat focuses an
+     [autofocus] field on the popover's transitionend, and WebKit still reports the field
+     hidden then if it transitions visibility itself. */
+  [data-popover] * { transition-property: opacity !important; }
 
   /* The components themselves (not their descendants) also cut their own keyframes. */
   .dialog, .alert-dialog, .command-dialog, .drawer, [data-popover], .toaster .toast,

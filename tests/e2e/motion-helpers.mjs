@@ -154,8 +154,11 @@ export function recorder() {
       duration: options?.duration,
       delay: options?.delay || 0,
       alive: null,
+      finished: false,
     };
     rec.anims.push(entry);
+    // A slow frame can end the animation (and the layer's revert) before the next one.
+    anim.addEventListener('finish', () => { entry.finished = this.isConnected; });
     requestAnimationFrame(() => { entry.alive = this.isConnected && anim.playState !== 'idle'; });
     return anim;
   };
@@ -228,4 +231,64 @@ export async function touchDrag(cdp, { x, y }, dx, { rest = 150 } = {}) {
   if (rest) await new Promise((r) => setTimeout(r, rest));
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+// ---- closing overlays (lifted from the s2 closing-overlay case) ------------------------
+
+// Holds the exit of the overlay at `selector` so that no load can race it: an observer
+// reacts to the closing change of `attr` ('open' removed, or aria-hidden set to 'true')
+// in its microtask, the same task as the close, forces style and pauses the CSS
+// transitions and animations of the overlay and its subtree. Resolves to release(): it
+// plays them on and answers what was held.
+export async function holdExit(page, selector, attr) {
+  await page.evaluate(({ selector, attr }) => {
+    const el = document.querySelector(selector);
+    let held = [];
+    const observer = new MutationObserver(() => {
+      const closing = attr === 'open' ? !el.open : el.getAttribute(attr) === 'true';
+      if (!closing) return;
+      observer.disconnect();
+      void getComputedStyle(el).opacity;
+      held = el.getAnimations({ subtree: true })
+        .filter((a) => ['CSSTransition', 'CSSAnimation'].includes(a.constructor.name) && a.playState === 'running')
+        .map((a) => {
+          a.pause();
+          return {
+            animation: a,
+            own: a.effect.target === el && !a.effect.pseudoElement,
+            on: `${window.__label(a.effect.target)}${a.effect.pseudoElement || ''}`,
+            prop: a.transitionProperty || a.animationName,
+            duration: a.effect.getTiming().duration,
+          };
+        });
+    });
+    observer.observe(el, { attributes: true, attributeFilter: [attr] });
+    window.__release = () => {
+      observer.disconnect();
+      return held.map(({ animation, ...rec }) => { animation.play(); return rec; });
+    };
+  }, { selector, attr });
+  return () => page.evaluate(() => window.__release());
+}
+
+// One real click at `point`, swallowed on window so the page stays as it is. Resolves to
+// what it hit, whether that was inside `selector`'s element, and whether that element was
+// still on its way out (a held, paused exit counts).
+export async function clickThrough(page, point, selector) {
+  await page.evaluate((selector) => {
+    window.__clicked = null;
+    window.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const el = document.querySelector(selector);
+      const opacity = el ? Number(getComputedStyle(el).opacity) : 0;
+      window.__clicked = {
+        t: performance.now(),
+        target: window.__label(e.target),
+        inside: !!el?.contains(e.target),
+        exiting: !!el && (el.getAnimations().some((a) => ['running', 'paused'].includes(a.playState)) || (opacity > 0 && opacity < 1)),
+      };
+    }, { capture: true, once: true });
+  }, selector);
+  await page.mouse.click(point.x, point.y);
+  return page.evaluate(() => window.__clicked);
 }

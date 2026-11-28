@@ -10,7 +10,7 @@ import { test, expect } from '@playwright/test';
 import { seed, login } from './helpers.mjs';
 import { requireE2eDatabaseUrl } from './db-guard.mjs';
 import {
-  instrument, traceNames, clearTrace, idle, inlineState, leftovers, center, rowSpot,
+  instrument, traceNames, clearTrace, idle, inlineState, leftovers, center, rowSpot, holdExit, clickThrough,
   recorder, recorded, clearRecorded, presets, settled, touchDrag,
 } from './motion-helpers.mjs';
 requireE2eDatabaseUrl(); // Reject an unsafe DSN at collection, before seeding.
@@ -133,12 +133,15 @@ test('motion e2e: a press plays one short scale animation and the click still la
   expect(Number(anim.scale[1])).toBeLessThan(1);
   expect(anim.scale.at(-1)).toBe('none');
   expect(anim.endTime).toBeLessThanOrEqual(165);
-  // Release: the menu is open at once, no animation was added on pointerup.
+  // Release: the menu is open at once, and the only animations added on pointerup are
+  // its items' entrance (menu-in), none on the pressed button.
   await page.mouse.up();
   expect(await trigger.getAttribute('aria-expanded')).toBe('true');
   await expect(menu).toBeVisible();
-  expect(await page.evaluate(() => document.getAnimations().filter((a) => a.constructor.name === 'Animation' && !a.effect?.pseudoElement).length)).toBeLessThanOrEqual(1);
-  expect(await traceNames(page)).toEqual(['press button#list-view-menu-trigger']);
+  expect(await page.evaluate(() => document.getAnimations().filter((a) => a.constructor.name === 'Animation' && !a.effect?.pseudoElement
+    && !a.effect.target.closest('#list-view-menu-popover [role^=menuitem]')).length)).toBeLessThanOrEqual(1);
+  const opened = ['press button#list-view-menu-trigger', 'menu-in div#list-view-menu-menu'];
+  await expect.poll(() => traceNames(page)).toEqual(opened);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await idle(page);
@@ -165,6 +168,10 @@ test('motion e2e: a press plays one short scale animation and the click still la
   expect(await traceNames(page)).toContain(`press-soft div#article-row-${id}.article-row`);
 
   // Enter on a focused button presses once; a held key (repeat) adds nothing.
+  // The open marks the row read 500 ms later, and the counts it changes pop: let that
+  // answer arrive first, or it lands in the trace below.
+  await expect.poll(() => traceNames(page).then((t) => t.filter((n) => n.startsWith('count-pop')).length)).toBeGreaterThan(0);
+  await settled(page);
   await idle(page);
   await clearTrace(page);
   await trigger.focus();
@@ -172,7 +179,7 @@ test('motion e2e: a press plays one short scale animation and the click still la
   await page.keyboard.down('Enter'); // held: Playwright sends this keydown with repeat
   await page.keyboard.up('Enter');
   expect(await page.evaluate(() => window.__presses.filter((e) => e.type === 'keydown').length)).toBe(2);
-  expect(await traceNames(page)).toEqual(['press button#list-view-menu-trigger']);
+  await expect.poll(() => traceNames(page)).toEqual(opened);
   await page.keyboard.press('Escape');
 });
 
@@ -281,70 +288,20 @@ test('motion e2e: presses leave no trace', async ({ page }) => {
 test('motion e2e: a closing menu lets the click through at once', async ({ page, browserName }) => {
   await login(page, s.alice.email, s.password);
   await page.goto('/app');
-  // Record, in the page, each Escape and each click with what it hit and whether the
-  // overlay was still on its way out at that moment. The exit is held so that no load
-  // can race it: the observer reacts to the closing mutation in its microtask (the same
-  // task as the close), forces style and pauses the CSS transitions and animations of
-  // the overlay and its subtree; __release plays them on.
+  // Record, in the page, each Escape. The exit is held (holdExit) so that no load can
+  // race it, and the click after it (clickThrough) is swallowed, so the page stays as it
+  // is.
   await page.evaluate(() => {
-    window.__close = [];
-    // A held (paused) exit counts as still exiting, as does a running one.
-    const exiting = (el) => !!el && (el.getAnimations({ subtree: false }).some((a) => a.playState === 'running' || a.playState === 'paused')
-      || (Number(getComputedStyle(el).opacity) > 0 && Number(getComputedStyle(el).opacity) < 1));
-    window.__exitTarget = null;
-    let held = [];
-    let observer = null;
-    window.__hold = (selector) => {
-      const el = document.querySelector(selector);
-      held = [];
-      window.__exitTarget = selector;
-      observer = new MutationObserver(() => {
-        const closing = el.tagName === 'DIALOG' ? !el.open : el.getAttribute('aria-hidden') === 'true';
-        if (!closing) return;
-        observer.disconnect();
-        void getComputedStyle(el).opacity;
-        held = el.getAnimations({ subtree: true })
-          .filter((a) => ['CSSTransition', 'CSSAnimation'].includes(a.constructor.name) && a.playState === 'running')
-          .map((a) => {
-            a.pause();
-            return {
-              animation: a,
-              own: a.effect.target === el && !a.effect.pseudoElement,
-              on: `${window.__label(a.effect.target)}${a.effect.pseudoElement || ''}`,
-              prop: a.transitionProperty || a.animationName,
-              duration: a.effect.getTiming().duration,
-            };
-          });
-      });
-      observer.observe(el, { attributes: true, attributeFilter: ['aria-hidden', 'open'] });
-    };
-    window.__release = () => {
-      observer.disconnect();
-      return held.map(({ animation, ...rec }) => { animation.play(); return rec; });
-    };
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__close.push({ type: 'escape', t: performance.now() }); }, true);
-    // Armed for one click after each Escape below; that click is swallowed, so the
-    // page stays as it is.
-    window.addEventListener('click', (e) => {
-      if (!window.__exitTarget) return;
-      e.preventDefault(); e.stopImmediatePropagation();
-      const el = document.querySelector(window.__exitTarget);
-      window.__exitTarget = null;
-      window.__close.push({ type: 'click', t: performance.now(), target: window.__label(e.target), inside: !!el?.contains(e.target), exiting: exiting(el) });
-    }, true);
-  });
-  const lastPair = () => page.evaluate(() => {
-    const esc = window.__close.filter((r) => r.type === 'escape').at(-1);
-    const click = window.__close.filter((r) => r.type === 'click').at(-1);
-    return { esc, click, delta: click && esc ? click.t - esc.t : null };
+    window.__esc = [];
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__esc.push({ type: 'escape', t: performance.now() }); }, true);
   });
   // Escape, hold the exit, click where the overlay was, let the exit finish.
-  const escapeAndClick = async (selector, point) => {
-    await page.evaluate((sel) => window.__hold(sel), selector);
+  const escapeAndClick = async (selector, attr, point) => {
+    const release = await holdExit(page, selector, attr);
     await page.keyboard.press('Escape');
-    await page.mouse.click(point.x, point.y);
-    const pair = await lastPair();
-    return { ...pair, held: await page.evaluate(() => window.__release()) };
+    const click = await clickThrough(page, point, selector);
+    const esc = await page.evaluate(() => window.__esc.at(-1));
+    return { esc, click, delta: click.t - esc.t, held: await release() };
   };
   // Every exit is --t-fast (125 ms), and nothing held is past --t-fast-max.
   const expectShortExit = (pair) => {
@@ -369,7 +326,7 @@ test('motion e2e: a closing menu lets the click through at once', async ({ page,
   };
   let ip = await openMenu();
   if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate });
-  const menuPair = await escapeAndClick('#list-view-menu-popover', ip);
+  const menuPair = await escapeAndClick('#list-view-menu-popover', 'aria-hidden', ip);
   expect(menuPair.click.inside, JSON.stringify(menuPair)).toBe(false);
   expect(menuPair.click.exiting, `the menu was still fading: ${JSON.stringify(menuPair)}`).toBe(true);
   expectShortExit(menuPair);
@@ -380,7 +337,7 @@ test('motion e2e: a closing menu lets the click through at once', async ({ page,
   // and pointer-events: auto !important (also on a bare page; Chrome 158, 2026-11-28).
   ip = await openMenu();
   const style = await page.addStyleTag({ content: "#list-view-menu-popover[aria-hidden='true'], #list-view-menu-popover[aria-hidden='true'] * { pointer-events: auto !important; }" });
-  const controlPair = await escapeAndClick('#list-view-menu-popover', ip);
+  const controlPair = await escapeAndClick('#list-view-menu-popover', 'aria-hidden', ip);
   await style.evaluate((el) => el.remove());
   expect(controlPair.click.inside, `control: ${JSON.stringify(controlPair)}`).toBe(true);
   await expect(pop).toBeHidden();
@@ -401,7 +358,7 @@ test('motion e2e: a closing menu lets the click through at once', async ({ page,
     expect(await dlg.evaluate((el) => el.matches(':modal'))).toBe(false);
   };
   const dp = await openDialog();
-  const dialogPair = await escapeAndClick('#shortcuts-dialog', dp);
+  const dialogPair = await escapeAndClick('#shortcuts-dialog', 'open', dp);
   expect(dialogPair.click.inside, JSON.stringify(dialogPair)).toBe(false);
   // Chrome keeps a closing <dialog> fading (allow-discrete); in WebKit nothing was still
   // running on it 41 ms after Escape (2026-11-28), so there is nothing to hold, and the
@@ -480,6 +437,36 @@ test('motion e2e: reduced motion keeps overlays working and still', async ({ pag
   await page.evaluate(() => window.__toast.close());
   await expect(toast).toHaveCount(0);
   await still('toast closed');
+
+  // A popover that wants focus (Basecoat moves it on transitionend, so the reset must
+  // keep a transition): the markup ui/overlay.html emits, initialised by Basecoat.
+  await page.evaluate(() => {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:5rem;left:20rem;z-index:20';
+    host.innerHTML = '<div class="popover"><button type="button" class="btn" id="rf-e2e-pop-trigger" aria-expanded="false" aria-controls="rf-e2e-pop-popover">Pop</button><div id="rf-e2e-pop-popover" data-popover aria-hidden="true"><input id="rf-e2e-pop-input" autofocus></div></div>';
+    document.body.appendChild(host);
+  });
+  const own = page.locator('#rf-e2e-pop-popover');
+  await page.waitForFunction(() => typeof document.getElementById('rf-e2e-pop-popover').parentElement._destroy === 'function');
+  await page.locator('#rf-e2e-pop-trigger').click();
+  await expect(page.locator('#rf-e2e-pop-input')).toBeFocused();
+  await expectInstant(own, 'popover open');
+  await still('popover open');
+  await page.keyboard.press('Escape');
+  await expect(own).toBeHidden();
+  await still('popover closed');
+
+  // A sheet: open, closed at once, not modal after.
+  const sheet = page.locator('#rf-source-sheet');
+  await sheet.evaluate((el) => window.RFDialog.open(el, document.body));
+  await expect(sheet).toHaveJSProperty('open', true);
+  await expectInstant(sheet, 'sheet open');
+  await still('sheet open');
+  await page.keyboard.press('Escape');
+  expect(await sheet.evaluate((el) => [el.open, el.matches(':modal'), el.hasAttribute('data-closing')])).toEqual([false, false, false]);
+  await expect(sheet).toBeHidden();
+  await expectInstant(sheet, 'sheet closed');
+  await still('sheet closed');
 
   expect(await traceNames(page)).toEqual([]);
   expect(await page.evaluate(() => window.RFMotion.activeCount())).toBe(0);
@@ -912,6 +899,9 @@ test.describe('stage 2', () => {
     };
     const second = await during(feedLink(page), { n: 1 });
     await expect(page.locator(`#article-detail article[data-article-id="${second}"]`)).toHaveCount(1);
+    // The article marks itself read 500 ms after it opens, and the sidebar is swapped
+    // then: a press on a sidebar link across that swap is lost with the old link.
+    await expect(page.locator(`#article-row-${second}`)).toHaveAttribute('data-is-read', 'true');
 
     const starred = await during(feedLink(page), { n: 7, star: true });
     const star = page.locator(`#article-row-${starred} [data-star-btn]`);
@@ -1009,7 +999,7 @@ test.describe('stage 2', () => {
     expect((await recorded(page)).errors).toEqual([]);
   });
 
-  test('motion e2e: a long list cascades at most 10 rows without long tasks from the layer', async ({ page, browserName }, testInfo) => {
+  test('motion e2e: a long list animates at most 10 rows', async ({ page, browserName }, testInfo) => {
     await login(page, s.motion.email, s.password);
     await page.goto('/settings/reading');
     await page.locator('#reading-form [name="articles_per_page"]').fill('200');
