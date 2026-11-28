@@ -475,6 +475,12 @@ test.describe('phone', () => {
     await page.goto('/app');
     expect(await page.evaluate(() => document.documentElement.hasAttribute('data-rf-motion-trace'))).toBe(true);
 
+    // Nothing went through the motion layer: no live animation, no preset started.
+    const still_ = async (what) => {
+      expect(await page.evaluate(() => window.RFMotion.activeCount()), what).toBe(0);
+      expect(await page.evaluate(() => window.RFMotion.trace.map((r) => r.name)), what).toEqual([]);
+    };
+
     // (a) Swipe: the star lands and the row is back in place with nothing running.
     const w1 = s.articles.w1.id;
     const row1 = page.locator(`#article-row-${w1}`);
@@ -487,15 +493,34 @@ test.describe('phone', () => {
     await posted(page, `/articles/${w1}/star`, () => row1.locator('[data-star-btn]').tap());
     expect((await api(request, w1)).is_starred).toBe(false);
     expect(await runningAnimations(page)).toEqual([]);
+    await still_('star');
+
+    // Mark one read, by a left swipe.
+    const w2 = s.articles.w2.id;
+    const row2 = page.locator(`#article-row-${w2}`);
+    await posted(page, `/articles/${w2}/read`, () => swipe(page, row2, -160));
+    await expect(row2).toHaveAttribute('data-is-read', 'true');
+    expect(await runningAnimations(page)).toEqual([]);
+    await still_('read');
+
+    // Switch the view and back.
+    // (Saved holds a hidden spinner, which spins by design under reduced motion too.)
+    for (const view of ['?starred_only=true', '']) {
+      await Promise.all([
+        page.waitForResponse((r) => r.url().endsWith(`/htmx/articles${view}`) && r.request().method() === 'GET'),
+        page.evaluate((url) => window.RFPalette.goTo(url), `/htmx/articles${view}`),
+      ]);
+      await settled(page);
+      expect(await runningAnimations(page)).toEqual([]);
+      await still_(`view ${view || 'all'}`);
+    }
 
     // Mark all: its toast arrives without an entrance animation.
     const header = page.locator('#article-list [data-list-header]').first();
     await posted(page, '/mark-read', () => header.getByRole('button', { name: 'Mark all as read' }).tap());
     await expect(toasts(page).filter({ hasText: /^Marked \d+ as read/ })).toBeVisible();
     expect(await runningAnimations(page)).toEqual([]);
-    // Nothing went through the motion layer: no live animation, no preset started.
-    expect(await page.evaluate(() => window.RFMotion.activeCount())).toBe(0);
-    expect(await page.evaluate(() => window.RFMotion.trace.map((r) => r.name))).toEqual([]);
+    await still_('mark all');
     await expectNoCsp(page);
 
     // (b) Without JS, the article partial is the article: title, body, original link.

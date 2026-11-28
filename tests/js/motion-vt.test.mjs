@@ -231,3 +231,30 @@ test('motion transition: beforeSwap and keydown run the pending update once; red
   assert.equal(reduced.scope(), null);
   await handle.finished;
 });
+
+// command.js closes the palette before the link under the click is followed, so the old
+// document can be captured while the dialog still fades: no longer :modal, still painted.
+test('motion vt: pageswap marks html while a closed dialog is still on screen, and a restored page drops the mark', () => {
+  const { w, html } = load();
+  const doc = w.document;
+  const dialog = doc.createElement('dialog');
+  doc.body.appendChild(dialog);
+  const swap = (viewTransition) => {
+    const e = new w.Event('pageswap');
+    e.viewTransition = viewTransition;
+    w.dispatchEvent(e);
+    return html.hasAttribute('data-rf-vt-leaving');
+  };
+  let display = 'none';
+  const computed = w.getComputedStyle;
+  w.getComputedStyle = (el, p) => (el === dialog ? { display } : computed.call(w, el, p));
+  assert.equal(swap({}), false, 'a closed dialog that is gone');
+  display = 'block';
+  assert.equal(swap(null), false, 'no transition, nothing to mark');
+  dialog.setAttribute('open', '');
+  assert.equal(swap({}), false, 'an open dialog is :has(:modal) in the CSS');
+  dialog.removeAttribute('open');
+  assert.equal(swap({}), true, 'a closing dialog');
+  w.dispatchEvent(new w.Event('pageshow'));
+  assert.equal(html.hasAttribute('data-rf-vt-leaving'), false);
+});

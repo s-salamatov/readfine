@@ -10,6 +10,7 @@ import {
   deviceStorage, apiArticle, aiJobs, appliedOps, userExists, coldLaunch, seedOfflineDevice,
 } from './helpers.mjs';
 import { APP_ORIGIN, WORK } from './env.mjs';
+import { instrument } from './motion-helpers.mjs';
 
 // ---- page helpers --------------------------------------------------------------------
 
@@ -928,5 +929,65 @@ test.describe.serial('logout and accounts', () => {
     await expect(page).toHaveURL(/\/login\?deleted=1/, { timeout: 30_000 });
     await expectWiped(page);
     expect(userExists(s.carol.email)).toBe(false);
+  });
+});
+
+// Motion s2 (design e2e 6): the lists the worker draws cascade like the server's, under
+// the page's CSP, and the offline shell carries the motion layer's second file.
+test.describe.serial('motion offline', () => {
+  let s;
+  let profileDir;
+
+  test.beforeAll(() => { s = seed(); });
+  test.afterAll(async () => {
+    if (profileDir) await fs.rm(profileDir, { recursive: true, force: true });
+  });
+
+  test('offline: a list from the worker cascades', async ({ playwright }, testInfo) => {
+    test.setTimeout(180_000);
+    profileDir = await fs.mkdtemp(path.join(WORK, `cold-${testInfo.project.name}-`));
+    await seedOfflineDevice(playwright, testInfo, s, profileDir);
+    const { context, page } = await coldLaunch(playwright, testInfo, profileDir, { offline: true });
+    try {
+      await page.addInitScript(instrument);
+      await page.addInitScript(() => {
+        window.__csp = [];
+        document.addEventListener('securitypolicyviolation', (e) => {
+          window.__csp.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`);
+        });
+      });
+      const lists = [];
+      page.on('response', (r) => {
+        if (new URL(r.url()).pathname === '/htmx/articles') lists.push(r.headers()['x-readfine-offline'] || null);
+      });
+      expect((await page.goto('/app')).status()).toBe(200);
+      await expect(articleRows(page).first()).toBeVisible();
+      const cascades = () => page.evaluate(() => window.RFMotion.trace
+        .filter((r) => r.name === 'list-enter').map((r) => r.target.id));
+      await expect.poll(cascades, { message: 'the first list' }).toEqual(['article-list']);
+      await settled(page);
+
+      // A view switch, answered by the worker too.
+      await page.evaluate(() => { window.RFMotion.trace.length = 0; });
+      expect((await openList(page, 'saved_only=true')).offline).toBe('1');
+      await expect.poll(cascades, { message: 'a view switch' }).toEqual(['article-list']);
+      expect(lists.length).toBeGreaterThan(0);
+      expect(lists, 'every list came from the worker').toEqual(lists.map(() => '1'));
+
+      const scripts = await page.evaluate(async () => {
+        const out = [];
+        for (const name of await caches.keys()) {
+          for (const request of await (await caches.open(name)).keys()) {
+            const p = new URL(request.url).pathname;
+            if (/\/ui\/motion[^/]*\.js$/.test(p)) out.push(p);
+          }
+        }
+        return out.sort();
+      });
+      expect([...new Set(scripts)]).toEqual(['/static/js/ui/motion-presets.js', '/static/js/ui/motion.js']);
+      expect(await page.evaluate(() => window.__csp)).toEqual([]);
+    } finally {
+      await context.close();
+    }
   });
 });

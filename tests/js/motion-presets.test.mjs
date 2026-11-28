@@ -32,6 +32,8 @@ function stubAnime(log = []) {
           animations: keys.map((property) => ({
             property, cancelled: 0,
             cancel() { this.cancelled++; log.push('cancel:' + property); },
+            // anime's own handler, which commits the styles before it cancels.
+            onfinish() { log.push('commit:' + property); },
           })),
           complete() { this.completed++; },
           revert() { this.reverted++; },
@@ -459,6 +461,17 @@ test('motion press: starts from the element\'s resting scale and still dips', ()
   assert.equal(one.animations[0].cancelled, 1, 'the first press is cancelled');
   assert.ok(log.indexOf('cancel:scale') > -1 && log.indexOf('cancel:scale') < log.indexOf('read:scale'), log.join(' '));
   assert.deepEqual([...last(anime.calls).params.scale], [1, 0.94, 'none'], 'the second starts from rest');
+});
+
+// Chrome and WebKit commit a start value from the finish event of a very short delayed
+// animation (the list-enter hold step), which then ran the row's CSS opacity transition.
+test('motion engine: a native finish only cancels, so no finish handler commits a stale value', () => {
+  const log = [];
+  const { w, anime, $ } = load({ anime: stubAnime(log), body: '<div id="a"></div>' });
+  assert.ok(w.RFMotion.play('fade-up', $('#a')));
+  const [inst] = anime.calls;
+  for (const animation of inst.animations) animation.onfinish();
+  assert.deepEqual(log, ['cancel:opacity', 'cancel:translate']);
 });
 
 test('motion press: nothing inside #rf-motion-layer is pressed', () => {

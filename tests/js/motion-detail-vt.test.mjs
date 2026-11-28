@@ -20,7 +20,7 @@ const FULL = ' transition:true settle:0ms';
 const row = (id, extra = '') => '<div class="article-row" id="' + id + '" hx-get="/a/' + id + '" hx-trigger="click"'
   + ' hx-target="#article-detail" ' + extra + '>' + id + '</div>';
 
-async function load({ reduced = false, api = true, hidden = false, layout = '3', bucket = 'large' } = {}) {
+async function load({ reduced = false, api = true, hidden = false, layout = '3', bucket = 'large', start } = {}) {
   const dom = new JSDOM('<!doctype html><html data-layout="' + layout + '" data-bucket="' + bucket + '"><head></head><body>'
     + '<div id="article-list">'
     + row('own', 'hx-swap="innerHTML ignoreTitle:true"')
@@ -50,6 +50,7 @@ async function load({ reduced = false, api = true, hidden = false, layout = '3',
       return { finished: done, updateCallbackDone: done, ready: done, skipTransition() {} };
     };
   }
+  if (start) doc.startViewTransition = start;
   class Wire extends w.EventTarget {
     constructor() { super(); this.upload = new w.EventTarget(); }
     open(method, p) { this.path = p; }
@@ -231,4 +232,31 @@ test('motion detail vt: _layer.vtSwap is true for the target during the transiti
   await t.reply();
   assert.equal(t.vetoes.at(-1), true);
   assert.deepEqual(seen, [false, false]);
+});
+
+// The browser calls htmx's update a frame or more after startViewTransition. A second
+// answer in between is vetoed and swaps at once, so the first one must go in first.
+test('motion detail vt: an answer that arrives before the transition ran its update does not get overwritten by the older one', async () => {
+  const held = []; // the browser's own, later, calls of the update
+  let skipped = 0;
+  const t = await load({
+    start(update) {
+      let done;
+      const finished = new Promise((resolve) => { done = resolve; });
+      held.push(() => Promise.resolve(update()).then(done));
+      return { finished, updateCallbackDone: finished, ready: finished, skipTransition() { skipped++; } };
+    },
+  });
+
+  t.trust(t.$('own'));
+  await t.reply({ body: '<article>first</article>' });
+  assert.equal(held.length, 1, 'the first swap waits for the browser');
+  assert.equal(t.$('article-detail').textContent, '');
+  t.clock -= 900; // the second click, inside the 300 ms window
+  t.trust(t.$('bare'));
+  await t.reply({ body: '<article>second</article>' });
+  await held[0](); // the browser's late call
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(t.$('article-detail').textContent, 'second', 'the newer answer stays');
+  assert.equal(skipped, 1, 'the older transition is skipped');
 });

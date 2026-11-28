@@ -210,6 +210,14 @@ test('motion css: shell names drop while a modal is open, inside no-preference o
   assert.match(modal[0].media[0], NO_PREF);
 });
 
+test('motion css: shell names drop while a closed dialog is still leaving, inside no-preference only', () => {
+  const leaving = motionRules().filter((r) => r.selectors.some((s) => s.includes('data-rf-vt-leaving')));
+  assert.equal(leaving.length, 1);
+  assert.deepEqual(leaving[0].selectors, ['html[data-rf-vt-leaving] :is(#sidebar, #tab-bar)']);
+  assert.deepEqual(leaving[0].declarations, { 'view-transition-name': 'none' });
+  assert.match(leaving[0].media[0], NO_PREF);
+});
+
 test('motion css: the particle layer is fixed, ignores the pointer, sits at z 45 and its particles rest invisible in the star colour', () => {
   const rules = motionRules();
   const top = (r) => r.media.length === 0;

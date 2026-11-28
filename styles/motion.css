@@ -36,6 +36,8 @@
   /* A palette or dialog left open over a navigation: unnamed, the shell stays under it
      instead of being painted over it as its own group. */
   html:has(:modal) :is(#sidebar, #tab-bar) { view-transition-name: none; }
+  /* The same for a dialog already closed but still fading (marked on pageswap). */
+  html[data-rf-vt-leaving] :is(#sidebar, #tab-bar) { view-transition-name: none; }
 
   /* Inside a document only the root and the article panel are groups. */
   html[data-rf-vt] #article-detail { view-transition-name: rf-detail; }

@@ -117,3 +117,115 @@ export const leftovers = (target) => target.evaluate((el) => el.getAnimations()
     const rest = (v) => (/^(none|1( 1)*|0px( 0px)*)$/.test(String(v).trim()) ? 'rest' : v);
     return { kind: a.constructor.name, prop, identity: values.length > 0 && values.every((v) => rest(v) === rest(values[0])), values };
   }));
+
+// ---- stage 2: what actually animated ---------------------------------------------------
+// A second init script (add it before instrument or after, both before the page's own
+// scripts). It records, in the page, every Element.animate call (with whether the target
+// was still connected and the animation alive a frame later), every opacity
+// transitionrun, uncaught errors and rejections, and every in-document View Transition:
+// the scope html[data-rf-vt] had when it started, how many others were unfinished, and
+// the ::view-transition* animations seen while it ran. It attaches only to `finished`
+// (which the layer handles too), so it hides no unhandled rejection of `ready`; a call
+// of skipTransition() is recorded as `skipped`.
+
+export function recorder() {
+  const rec = { anims: [], runs: [], errors: [], vts: [] };
+  window.__rec = rec;
+  window.addEventListener('error', (e) => rec.errors.push(`error ${e.message}`));
+  window.addEventListener('unhandledrejection', (e) => rec.errors.push(`unhandledrejection ${e.reason}`));
+  document.addEventListener('transitionrun', (e) => {
+    if (e.propertyName === 'opacity') rec.runs.push({ id: e.target.id, cls: String(e.target.className), t: performance.now() });
+  }, true);
+
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (frames, options) {
+    const anim = animate.call(this, frames, options);
+    const r = this.getBoundingClientRect();
+    const entry = {
+      el: this,
+      t: performance.now(),
+      id: this.id,
+      cls: String(this.getAttribute('class') || ''),
+      tag: this.tagName.toLowerCase(),
+      row: this.closest('.article-row')?.id || '',
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+      style: { left: this.style.left, top: this.style.top },
+      frames: JSON.parse(JSON.stringify(frames)),
+      duration: options?.duration,
+      delay: options?.delay || 0,
+      alive: null,
+    };
+    rec.anims.push(entry);
+    requestAnimationFrame(() => { entry.alive = this.isConnected && anim.playState !== 'idle'; });
+    return anim;
+  };
+
+  const start = Document.prototype.startViewTransition;
+  if (typeof start !== 'function') return;
+  Document.prototype.startViewTransition = function (...args) {
+    const call = {
+      t: performance.now(),
+      scope: document.documentElement.getAttribute('data-rf-vt'),
+      live: rec.vts.filter((v) => !v.done).length,
+      done: false,
+      finishedAt: null,
+      anims: {},
+    };
+    rec.vts.push(call);
+    const vt = start.apply(this, args);
+    const end = () => { call.done = true; call.finishedAt = performance.now(); };
+    vt.finished.then(end, end);
+    const collect = () => {
+      for (const a of document.getAnimations()) {
+        const pseudo = a.effect?.pseudoElement;
+        if (!pseudo || !pseudo.startsWith('::view-transition')) continue;
+        call.anims[`${pseudo} ${a.animationName || ''}`] = a.effect.getComputedTiming().endTime;
+      }
+    };
+    const sample = () => {
+      collect();
+      if (!call.done) requestAnimationFrame(sample);
+    };
+    // Timers too: a busy page may get no frame while the animations run.
+    const tick = () => {
+      collect();
+      if (!call.done) setTimeout(tick, 8);
+    };
+    setTimeout(tick, 0);
+    requestAnimationFrame(sample);
+    const skip = vt.skipTransition;
+    vt.skipTransition = function () { call.skipped = 'skipTransition() called'; return skip.call(vt); };
+    return vt;
+  };
+}
+
+// Everything recorded so far, without the element references.
+export const recorded = (page) => page.evaluate(() => ({
+  anims: window.__rec.anims.map(({ el, ...rest }) => rest),
+  runs: window.__rec.runs,
+  errors: window.__rec.errors,
+  vts: window.__rec.vts,
+}));
+export const clearRecorded = (page) => page.evaluate(() => {
+  window.__rec.anims.length = 0; window.__rec.runs.length = 0; window.__rec.vts.length = 0;
+  window.RFMotion.trace.length = 0;
+});
+// The presets started, presses left out.
+export const presets = (page) => page.evaluate(() => window.RFMotion.trace
+  .filter((r) => !r.name.startsWith('press'))
+  .map((r) => `${r.name} ${window.__label(r.target)}`));
+// htmx done with every request and swap.
+export const settled = (page) => page.waitForFunction(
+  () => !document.querySelector('.htmx-request, .htmx-settling, .htmx-swapping, .htmx-added'),
+  null, { polling: 'raf' },
+);
+// A horizontal touch drag through Chrome's own touch input (CDP).
+export async function touchDrag(cdp, { x, y }, dx, { rest = 150 } = {}) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 8; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + Math.round((dx * i) / 8), y }] });
+  }
+  if (rest) await new Promise((r) => setTimeout(r, rest));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}

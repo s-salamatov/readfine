@@ -118,7 +118,8 @@
   //
   // Every preset animation goes through run(): one anime.waapi.animate instance per
   // target per call, under the five rules of design §6.1:
-  //   1. onComplete reverts the instance (native finish, cancel and override land there);
+  //   1. onComplete reverts the instance (native finish, cancel and override land there;
+  //      a finish is turned into a cancel first, see run());
   //   2. keyframes are arrays only;
   //   3. the last frame is the rest value: own animations of the element sharing a key
   //      stop first, scale / translate rest at 'none', opacity at its computed value,
@@ -238,6 +239,15 @@
       entry.resolve();
       throw e;
     }
+    // A native finish is a cancel as well. anime's own finish handler calls
+    // commitStyles(), which in Chrome and WebKit can write the first keyframe after a
+    // very short delayed step (the cascade hold), and the element's CSS opacity
+    // transition then ran from it. Its cancel handler, with the effect gone, completes
+    // the instance the same way.
+    var native = (entry.instance && entry.instance.animations) || [];
+    Array.prototype.forEach.call(native, function (a) {
+      a.onfinish = function () { a.cancel(); };
+    });
     return entry;
   }
 
@@ -527,6 +537,7 @@
   var pendingScope = null; // the scope of the next startViewTransition call
   var startedAt = Object.create(null); // scope -> when such a transition last started
   var pending = null; // transition()'s job whose update has not run yet
+  var held = null; // htmx's own detail swap the browser has not run yet: { run, vt }
 
   function now() {
     return window.performance && typeof performance.now === 'function' ? performance.now() : Date.now();
@@ -560,9 +571,24 @@
           startedAt[scope] = now();
         }
         var vt;
+        var job = null;
+        var args = arguments;
+        if (scope === DETAIL && typeof arg === 'function') {
+          job = { vt: null, done: false, result: undefined };
+          job.run = function () {
+            if (job.done) return job.result;
+            job.done = true;
+            if (held === job) held = null;
+            job.result = arg.apply(this, arguments);
+            return job.result;
+          };
+          held = job;
+          args = [job.run];
+        }
         try {
-          vt = startNative.apply(document, arguments);
+          vt = startNative.apply(document, args);
         } catch (e) {
+          if (held === job) held = null;
           // The update (htmx's swap) is never lost.
           root.removeAttribute(VT_ATTR);
           var update = typeof arg === 'function' ? arg : arg && arg.update;
@@ -574,6 +600,7 @@
           return standIn(Promise.resolve());
         }
         current = vt;
+        if (job) job.vt = vt;
         // A skipped transition rejects ready; nobody has to hear about it.
         if (vt) quiet(vt.ready);
         // Only the current transition clears: a skipped one leaves its successor's attribute.
@@ -598,10 +625,36 @@
     return job.vt;
   }
 
+  // htmx swaps inside the browser's later call of its update. An answer that arrives
+  // before that call (vetoed, so it swaps at once) must not be overwritten by it: the
+  // older swap goes in first and its transition is skipped.
+  function flushSwap() {
+    var job = held;
+    if (!job) return;
+    try { quiet(job.run()); } catch (e) { rethrow(e); }
+    if (job.vt && typeof job.vt.skipTransition === 'function') job.vt.skipTransition();
+  }
+
   // A scope that no transition consumed must not leak into somebody else's call.
   function dropScope() { pendingScope = null; }
 
+  // Between documents: a dialog closed by the very click that navigates is no longer
+  // :modal when this page is captured, yet may still be fading. The mark unnames the
+  // shell (styles/motion.css) so that it is not painted over that dialog.
+  var VT_LEAVING = 'data-rf-vt-leaving';
+  window.addEventListener('pageswap', function (e) {
+    if (!e.viewTransition) return;
+    var leaving = Array.prototype.some.call(document.querySelectorAll('dialog:not([open])'), function (d) {
+      return window.getComputedStyle(d).display !== 'none';
+    });
+    if (leaving) document.documentElement.setAttribute(VT_LEAVING, '');
+  });
+  window.addEventListener('pageshow', function () { document.documentElement.removeAttribute(VT_LEAVING); });
+
   document.addEventListener('htmx:beforeSwap', flush, true);
+  document.addEventListener('htmx:beforeSwap', function (e) {
+    if (isDetailTarget(e.detail && e.detail.target)) flushSwap();
+  }, true);
   document.addEventListener('keydown', flush, true);
   document.addEventListener('htmx:afterSettle', dropScope, true);
   document.addEventListener('htmx:swapError', dropScope, true);

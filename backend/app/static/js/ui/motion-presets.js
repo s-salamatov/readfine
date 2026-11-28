@@ -118,17 +118,36 @@
     elementPoll.set(d.elt, poll);
   }, true);
 
-  // The style htmx is about to use: the override, else the inherited hx-swap, else the
-  // default.
-  function swapStyle(detail, elt) {
+  // The swap spec htmx is about to use: the override, else the inherited hx-swap ('' for
+  // the default).
+  function swapSpec(detail, elt) {
     var spec = detail.swapOverride;
     if (!spec && elt) {
       var from = elt.closest('[hx-swap], [data-hx-swap]');
       spec = from && (from.getAttribute('hx-swap') || from.getAttribute('data-hx-swap'));
     }
-    var style = String(spec || '').trim().split(/\s+/)[0];
-    if (style && style !== 'unset' && style.indexOf(':') === -1) return style;
+    return String(spec || '').trim();
+  }
+
+  function defaultStyle() {
     return (window.htmx && window.htmx.config && window.htmx.config.defaultSwapStyle) || 'innerHTML';
+  }
+
+  // For an entrance that is decided at htmx:afterSettle (until then the new node wears
+  // the old classes). htmx settles 20 ms after the swap, long enough to paint the new
+  // content once and then hide it again, so this swap settles in its own task.
+  function settleAtOnce(detail) {
+    var spec = swapSpec(detail, detail.requestConfig && detail.requestConfig.elt);
+    if (spec === 'unset') spec = '';
+    if (/^none(\s|$)/.test(spec) || /(^|\s)settle:/.test(spec)) return;
+    detail.swapOverride = (spec || defaultStyle()) + ' settle:0ms';
+  }
+
+  // The style htmx is about to use.
+  function swapStyle(detail, elt) {
+    var style = swapSpec(detail, elt).split(/\s+/)[0];
+    if (style && style !== 'unset' && style.indexOf(':') === -1) return style;
+    return defaultStyle();
   }
 
   function directRows(list) {
@@ -935,7 +954,12 @@
 
   window.addEventListener('htmx:beforeSwap', function (e) {
     var d = e.detail || {};
-    if (d.shouldSwap && !e.defaultPrevented) before(d.target);
+    if (!d.shouldSwap || e.defaultPrevented) return;
+    before(d.target);
+    var id = d.target && d.target.id;
+    if (id && (id === INLINE || finishing.has(id) || (awaited.has(id) && awaited.get(id).el === d.target))) {
+      settleAtOnce(d);
+    }
   });
 
   document.addEventListener('htmx:oobBeforeSwap', function (e) {

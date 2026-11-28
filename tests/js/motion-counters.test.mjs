@@ -64,6 +64,7 @@ async function load(t, body) {
     doc.dispatchEvent(new w.CustomEvent(type, { bubbles: true, detail }));
     await wait();
   };
+  t2.sent = sent;
   t2.reply = async (status = 200, response = '') => {
     for (let i = 0; i < 100 && !sent.length; i++) await wait(10);
     const xhr = sent.shift();
@@ -200,6 +201,30 @@ test('motion ai: a poll stub replaced by the finished block fades it up; a stub 
   await ajax(t, '#ai-summary-2', '<div id="ai-summary-2">new</div>', 'outerHTML');
   await wait();
   assert.deepEqual(t.played(), [], 'it was no stub');
+});
+
+// htmx settles 20 ms after a swap: the new block would be painted, then hidden by its
+// entrance.
+test('motion ai: the swaps its entrances wait for settle in the same task', async (tc) => {
+  const t = await load(tc, stub('ai-summary-1') + '<div id="ai-summary-2">none</div><div id="other">x</div>');
+  const now = async (response) => {
+    for (let i = 0; i < 100 && !t.sent.length; i++) await wait(10);
+    const xhr = t.sent.shift();
+    xhr.status = 200;
+    xhr.response = xhr.responseText = response;
+    xhr.responseURL = new URL(xhr.path, t.w.location).href;
+    xhr.onload();
+    return t.played();
+  };
+  t.w.htmx.ajax('GET', '/poll', { target: '#ai-summary-1', swap: 'outerHTML' });
+  assert.deepEqual(await now('<div id="ai-summary-1">summary</div>'), ['fade-up ai-summary-1']);
+  await t.emit('summaryStarted', { id: 2 });
+  t.w.htmx.ajax('GET', '/poll', { target: '#ai-summary-2', swap: 'outerHTML' });
+  assert.deepEqual(await now(stub('ai-summary-2')), ['busy-in ai-summary-2']);
+  // Any other swap keeps htmx's settle delay.
+  t.w.htmx.ajax('GET', '/poll', { target: '#other', swap: 'innerHTML' });
+  await now('<span>y</span>');
+  assert.ok(t.$('other').classList.contains('htmx-settling') || t.$('other').querySelector('.htmx-added'));
 });
 
 test('motion busy: summaryStarted makes the swapped-in spinner fade in after 150 ms', async (tc) => {

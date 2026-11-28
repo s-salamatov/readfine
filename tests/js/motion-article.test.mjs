@@ -151,6 +151,17 @@ test('motion article: the inline article fades up after settle', async (tc) => {
   assert.deepEqual(t.animated(), ['a1']);
   await t.ajax('#inline-article-detail-content', article('a2'));
   assert.deepEqual(noPress(t), ['fade-up a2']);
+
+  // In the task of the swap itself: htmx's 20 ms settle delay would paint the article
+  // once before its fade hid it.
+  t.w.htmx.ajax('GET', '/fragment', { target: '#inline-article-detail-content', swap: 'innerHTML' });
+  for (let i = 0; i < 100 && !t.sent.length; i++) await wait(10);
+  const xhr = t.sent.shift();
+  xhr.status = 200;
+  xhr.response = xhr.responseText = article('a4');
+  xhr.responseURL = new URL(xhr.path, t.w.location).href;
+  xhr.onload();
+  assert.deepEqual(noPress(t), ['fade-up a4']);
 });
 
 test('motion article: a keyboard-opened row flashes; a trusted click on it and an untrusted click on its star do not', async (tc) => {
