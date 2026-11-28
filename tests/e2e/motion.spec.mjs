@@ -885,23 +885,31 @@ test.describe('stage 2', () => {
     const during = async (link, pick) => {
       await rest(page);
       await rows(page).first().evaluate((el) => { window.__oldRow = el; });
-      await link.click();
-      const at = await page.waitForFunction((sel) => {
+      // The watch starts before the click: on a loaded host click() can resolve after
+      // the cascade has already ended (WebKit, 2026-11-28).
+      const running = page.waitForFunction((sel) => {
         const list = [...document.querySelectorAll('#article-list > .article-row')];
         if (!list.length || list[0] === window.__oldRow || window.RFMotion.activeCount() < 10) return null;
         const el = sel.star ? list[sel.n].querySelector('[data-star-btn]') : list[sel.n].querySelector('[data-article-title]');
         const r = el.getBoundingClientRect();
         return { x: r.x + Math.min(r.width / 2, 40), y: r.y + r.height / 2, id: list[sel.n].dataset.articleId };
       }, pick, { polling: 'raf' }).then((h) => h.jsonValue());
+      const clicked = link.click();
+      const at = await running;
       await page.mouse.click(at.x, at.y);
+      await clicked;
       expect(await page.evaluate(() => window.__clicks.at(-1)), 'clicked while the cascade ran').toBeGreaterThan(0);
       return at.id;
     };
     const second = await during(feedLink(page), { n: 1 });
-    await expect(page.locator(`#article-detail article[data-article-id="${second}"]`)).toHaveCount(1);
     // The article marks itself read 500 ms after it opens, and the sidebar is swapped
-    // then: a press on a sidebar link across that swap is lost with the old link.
+    // after that answer: a press on a sidebar link across that swap is lost with the old
+    // link. The row is marked first, so wait for the sidebar's answer too; rest() in
+    // during() then waits for its swap.
+    const sidebar = page.waitForResponse((r) => r.url().includes('/htmx/sidebar'));
+    await expect(page.locator(`#article-detail article[data-article-id="${second}"]`)).toHaveCount(1);
     await expect(page.locator(`#article-row-${second}`)).toHaveAttribute('data-is-read', 'true');
+    await (await sidebar).finished();
 
     const starred = await during(feedLink(page), { n: 7, star: true });
     const star = page.locator(`#article-row-${starred} [data-star-btn]`);
