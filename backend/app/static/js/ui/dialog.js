@@ -21,6 +21,10 @@
 // close() is set back to HTMLDialogElement.prototype.close (the vendor file stays as it
 // is). Basecoat's Escape and backdrop handlers call close() on the sheet, so they close
 // at once as well. The exit is CSS only (styles/motion.css).
+// Basecoat closes on the backdrop's pointerup, which a touch delivers before its
+// compatibility mouse events and click: with the sheet no longer modal they would land
+// on the page behind. A touchend that started on the sheet itself (its backdrop) is
+// therefore cancelled. Mouse input sends no touchend; touches on the content keep theirs.
 //
 // Focus return: one capture listener for close on document (the event does not bubble).
 // It acts for a dialog opened here that is closed when the event arrives. The browser
@@ -43,8 +47,9 @@
 //     is inert, and a data-rf-open click that opens it moves focus to its first
 //     control; when the overlay closes, focus returns to the opener (s3 C6c).
 // Global: one click and one keydown listener on document, one capture listener for
-// basecoat:initialized and one for close, one matchMedia listener per sidebar
-// breakpoint and one MutationObserver for sidebar aria-hidden.
+// basecoat:initialized and one for close, one touchend listener per sheet, one
+// matchMedia listener per sidebar breakpoint and one MutationObserver for sidebar
+// aria-hidden.
 (function () {
   'use strict';
 
@@ -78,10 +83,17 @@
 
   // --- sheets ---
 
-  // An own property, so it shadows Basecoat's wrapper (also an own property).
-  function closeNatively(el) {
+  // The touch's target stays the sheet even after pointerup has closed it.
+  function swallowBackdropTap(event) {
+    if (event.target === event.currentTarget && event.cancelable) event.preventDefault();
+  }
+
+  // An own property, so it shadows Basecoat's wrapper (also an own property). The same
+  // listener function is added once, however often Basecoat initialises the sheet.
+  function adoptSheet(el) {
     if (el && el.tagName === 'DIALOG' && el.classList.contains('drawer')) {
       el.close = HTMLDialogElement.prototype.close;
+      el.addEventListener('touchend', swallowBackdropTap, { passive: false });
     }
   }
 
@@ -233,12 +245,12 @@
   // MutationObserver). Basecoat dispatches it after wrapping a sheet's close().
   document.addEventListener('basecoat:initialized', function (event) {
     watchSidebar(event.target);
-    closeNatively(event.target);
+    adoptSheet(event.target);
   }, true);
 
   // Sheets initialised before this script ran.
   var sheets = document.querySelectorAll('.drawer[data-drawer-initialized]');
-  for (var s = 0; s < sheets.length; s++) closeNatively(sheets[s]);
+  for (var s = 0; s < sheets.length; s++) adoptSheet(sheets[s]);
 
   // Basecoat closes a mobile sidebar itself on a link or backdrop click.
   if (typeof MutationObserver === 'function') {

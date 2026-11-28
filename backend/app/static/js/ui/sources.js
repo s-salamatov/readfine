@@ -18,6 +18,8 @@
   var watchedSheets = new WeakSet();
   var originalOpener = null;
   var feedDeletes = new Set();
+  var EXIT_FALLBACK_MS = 250; // past the sheet's exit (--t-fast-max)
+  var cancelRelease = null;
 
   function offline() {
     var page = window.RFOffline && window.RFOffline.page;
@@ -83,6 +85,26 @@
     }
     return true;
   }
+  // Release inputs/credentials once a closed sheet has left: at the end of its panel's
+  // transition, or by timer where none runs. A reopened sheet is left alone.
+  function releaseAfterExit(sheet) {
+    if (cancelRelease) cancelRelease();
+    var body = doc.getElementById(bodyId);
+    if (!body) return;
+    var panel = sheet.firstElementChild;
+    function ended(event) { if (event.target === panel) release(); }
+    function release() {
+      cancelRelease();
+      if (!sheet.open) body.replaceChildren();
+    }
+    var fallback = setTimeout(release, EXIT_FALLBACK_MS);
+    if (panel) panel.addEventListener('transitionend', ended);
+    cancelRelease = function () {
+      cancelRelease = null;
+      clearTimeout(fallback);
+      if (panel) panel.removeEventListener('transitionend', ended);
+    };
+  }
   function watchSheet(sheet) {
     if (watchedSheets.has(sheet)) return;
     watchedSheets.add(sheet);
@@ -100,8 +122,7 @@
           if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
         }
       });
-      var body = doc.getElementById(bodyId);
-      if (body) body.replaceChildren(); // release inputs/credentials on close
+      releaseAfterExit(sheet);
     });
   }
   function send(method, url, source, target, record, values) {

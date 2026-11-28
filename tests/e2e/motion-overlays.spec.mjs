@@ -255,6 +255,57 @@ test('motion overlays e2e: closed overlays let the click through at once', async
   expect(await page.evaluate(() => window.__rec.errors)).toEqual([]);
 });
 
+// A touch tap on the backdrop: Basecoat closes the sheet on pointerup, so without a guard
+// the tap's compatibility mouse events and click land on what is under the backdrop.
+test('motion overlays e2e: a touch tap on a sheet backdrop clicks nothing behind it', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, hasTouch: true, viewport: { width: 900, height: 800 } });
+  try {
+    const page = await context.newPage();
+    await login(page, s.motion.email, s.password);
+    await page.goto('/sources');
+    const sheet = page.locator(sourceSheet);
+    await page.evaluate(() => {
+      const probe = document.createElement('button');
+      probe.id = 'rf-probe';
+      probe.textContent = 'Behind';
+      probe.style.cssText = 'position:fixed;left:10px;top:280px;width:80px;height:48px';
+      document.querySelector('main').append(probe);
+      window.__behind = [];
+      for (const type of ['mousedown', 'click']) {
+        document.addEventListener(type, (e) => { if (e.target === probe) window.__behind.push(type); }, true);
+      }
+    });
+    const point = await center(page.locator('#rf-probe'));
+    const open = async () => {
+      await rest(page);
+      await addSource(page).tap();
+      await expect(sheet).toHaveJSProperty('open', true);
+      await expect(sheet.locator('#feed-url-input')).toBeVisible();
+      await rest(page);
+    };
+
+    await open();
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, point)).toBe('rf-source-sheet');
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(sheet).toHaveJSProperty('open', false);
+    await page.waitForTimeout(500); // compatibility events follow the tap asynchronously
+    expect(await page.evaluate(() => window.__behind)).toEqual([]);
+
+    // The control: with the sheet closed the same tap reaches the button.
+    await page.touchscreen.tap(point.x, point.y);
+    await expect.poll(() => page.evaluate(() => window.__behind)).toEqual(['mousedown', 'click']);
+
+    // Taps inside the sheet still act.
+    await open();
+    await sheet.locator('#feed-url-input').tap();
+    await expect(sheet.locator('#feed-url-input')).toBeFocused();
+    await sheet.locator('[data-rf-close]').tap();
+    await expect(sheet).toHaveJSProperty('open', false);
+  } finally {
+    await context.close();
+  }
+});
+
 // ---- 3. no traces ----------------------------------------------------------------------
 
 test('motion overlays e2e: panels and restored rows leave no trace', async ({ page }) => {

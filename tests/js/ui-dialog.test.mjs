@@ -484,6 +484,33 @@ test('dialog: a late close event of the previous opening leaves the reopened dia
   assert.deepEqual(errors, []);
 });
 
+// Basecoat closes a sheet on the backdrop's pointerup, before the touch's compatibility
+// mouse events: unless touchend is cancelled they land on the page behind.
+for (const order of ['dialog-first', 'basecoat-first']) {
+  test(`dialog: a touchend on a sheet's own backdrop is cancelled, nothing else (${order})`, () => {
+    const { w, d, errors } = loadSheets(SHEET + '<dialog id="plain" class="dialog"><div>Body</div></dialog>', order);
+    const sheet = d.getElementById('sheet');
+    const touchend = (target, cancelable = true) => {
+      const e = new w.Event('touchend', { bubbles: true, cancelable });
+      let calls = 0;
+      const prevent = e.preventDefault.bind(e);
+      e.preventDefault = () => { calls += 1; prevent(); };
+      target.dispatchEvent(e);
+      return calls;
+    };
+    sheet.dispatchEvent(new w.CustomEvent('basecoat:initialized')); // again: still one listener
+    click(w, d.getElementById('sheet-opener'));
+    assert.equal(touchend(sheet), 1, 'backdrop, once');
+    sheet.close(); // pointerup closed it before touchend arrives
+    assert.equal(touchend(sheet), 1, 'backdrop of the sheet just closed');
+    assert.equal(touchend(sheet, false), 0, 'a scrolling touch is not cancelable');
+    assert.equal(touchend(d.getElementById('sheet-close')), 0, 'a control inside');
+    assert.equal(touchend(sheet.firstElementChild), 0, 'the panel');
+    assert.equal(touchend(d.getElementById('plain')), 0, 'a plain dialog');
+    assert.deepEqual(errors, []);
+  });
+}
+
 test('dialog: a sheet Basecoat initialises again gets the native close again, and plain dialogs keep theirs', () => {
   // Initialised before dialog.js ran: handled at load.
   const { w, d, logged, errors } = loadSheets(
