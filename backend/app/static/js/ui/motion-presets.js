@@ -551,10 +551,524 @@
   });
 
   // === state and particles (s2-T12) =============================================
+  //
+  // Star, read and archive are animated from their domain events only, one owner per
+  // change (§6.4.4): the same value again plays nothing. The value last shown is what the
+  // article's list row says, else what this layer was told last, else what a control
+  // says. The row comes first because app.js keeps it true even where no event does
+  // (mark on scroll, a new list). The listeners run in capture, before app.js redraws;
+  // the play waits for the redraw in a microtask.
+
+  var STAR = '[data-star-btn], [data-bottom-star], [data-header-star]';
+  var ARCHIVE = '[data-bottom-archive], [data-header-archive]';
+  var PARTICLES = 6;
+  var RADIUS = 16;
+  var BURSTS = 2;
+  var shown = { star: new Map(), read: new Map(), archive: new Map() }; // article id -> value
+  var reverting = new Set(); // article ids app.js is putting back after a failed request
+  var bursts = 0;
+
+  // A spring step; without the spring maths it is a plain eased one.
+  function springStep(target, frames, spring, fallback) {
+    var se = M.springEase(spring);
+    return { target: target, frames: frames, duration: se ? se.duration : fallback, ease: se ? se.ease : null };
+  }
+
+  // opts.particles: the spans of one burst, each resting where it lands.
+  M.definePreset('star-on', {
+    keys: ['scale', 'opacity', 'translate'], budget: M.tokens.medMax,
+    build: function (t, opts) {
+      return [springStep(t, { scale: [1, 1.2, L.REST] }, 'pop', M.tokens.medMax)]
+        .concat((opts.particles || []).map(function (span) {
+          return {
+            target: span, duration: M.tokens.med,
+            frames: { opacity: [1, L.REST], translate: ['0px 0px', L.REST] },
+          };
+        }));
+    },
+  });
+
+  M.definePreset('star-off', {
+    keys: ['scale'], budget: M.tokens.fast, frequent: true,
+    build: function (t) { return [{ target: t, frames: { scale: [1, 0.85, L.REST] }, duration: M.tokens.fast }]; },
+  });
+
+  M.definePreset('revert', {
+    keys: ['translate'], budget: M.tokens.fastMax, frequent: true,
+    build: function (t) {
+      var frames = ['3px 0px', '-3px 0px', '3px 0px', '-3px 0px', '3px 0px', '-3px 0px', L.REST];
+      return [{ target: t, frames: { translate: frames }, duration: M.tokens.fastMax }];
+    },
+  });
+
+  // The unread dot arriving at its new look; opts.read is the new state.
+  function dotStep(dot, read) {
+    var frames = read === false ? { scale: [0.4, L.REST], opacity: [0, L.REST] } : { scale: [1.6, L.REST] };
+    return { target: dot, frames: frames, duration: M.tokens.fast };
+  }
+
+  M.definePreset('read-dot', {
+    keys: ['scale', 'opacity'], budget: M.tokens.fast, frequent: true,
+    build: function (t, opts) { return [dotStep(t, opts.read)]; },
+  });
+
+  function rowOf(id) { return document.getElementById('article-row-' + id); }
+
+  // The controls of one article: the article is named by the nearest data-article-id
+  // (the row, the bottom bar, the detail), as app.js finds them.
+  function controls(selector, id) {
+    return Array.prototype.filter.call(document.querySelectorAll(selector), function (el) {
+      var owner = el.closest('[data-article-id]');
+      return !!owner && owner.getAttribute('data-article-id') === id;
+    });
+  }
+
+  // The glyph of a row or bar star, the fill of a menu star (app.js _starIsStarred).
+  function starred(btn) {
+    var svg = btn.querySelector('svg');
+    if (svg) return svg.getAttribute('fill') === 'currentColor';
+    var span = btn.querySelector('span');
+    return !!span && span.textContent.trim() === '★';
+  }
+
+  function starNow(id) {
+    var row = rowOf(id);
+    var btn = row && row.querySelector('[data-star-btn]');
+    if (btn) return starred(btn);
+    if (shown.star.has(id)) return shown.star.get(id);
+    var other = controls(STAR, id)[0];
+    return other ? starred(other) : null;
+  }
+
+  function readNow(id) {
+    var row = rowOf(id);
+    var value = row && row.getAttribute('data-is-read');
+    if (value) return value === 'true';
+    return shown.read.has(id) ? shown.read.get(id) : null;
+  }
+
+  function archivedNow(id) {
+    var row = rowOf(id);
+    var mark = row && row.querySelector('[data-archived-indicator]');
+    if (mark) return !isHidden(mark);
+    if (shown.archive.has(id)) return shown.archive.get(id);
+    var control = controls(ARCHIVE, id)[0];
+    var icon = control && control.querySelector('svg');
+    return icon ? icon.classList.contains('text-gray-700') : null;
+  }
+
+  function onScreen(el) { return rendered(el) && inView(el); }
+
+  // listener(id, value), for a domain event {detail: {id, <key>: value}}.
+  function onState(type, key, listener) {
+    document.addEventListener(type, function (e) {
+      var d = e.detail || {};
+      if (d.id === undefined || d.id === null || typeof d[key] !== 'boolean') return;
+      listener(String(d.id), d[key]);
+    }, true);
+  }
+
+  // Runs play() once app.js has redrawn, if the value really changed (an unknown old
+  // value counts as a change).
+  function changed(map, id, old, value, play) {
+    map.set(id, value);
+    if (old !== value) Promise.resolve().then(play);
+  }
+
+  function removeBurst(spans) {
+    if (!spans.live) return;
+    spans.live = false;
+    bursts--;
+    spans.list.forEach(function (s) { s.remove(); });
+  }
+
+  function particleLayer() {
+    var layer = document.getElementById('rf-motion-layer');
+    if (layer) return layer;
+    layer = document.createElement('div');
+    layer.id = 'rf-motion-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.setAttribute('inert', '');
+    document.body.appendChild(layer);
+    return layer;
+  }
+
+  // Six spans around the star's centre, or null: when nothing would play, with two
+  // bursts in the air, or when something covers the star.
+  function burst(star) {
+    if (M.reduced() || document.hidden || bursts >= BURSTS || !document.elementFromPoint) return null;
+    var r = star.getBoundingClientRect();
+    var left = r.left + r.width / 2;
+    var top = r.top + r.height / 2;
+    var hit = document.elementFromPoint(left, top);
+    if (!hit || !star.contains(hit)) return null;
+    var layer = particleLayer();
+    var spans = { live: true, list: [] };
+    for (var k = 0; k < PARTICLES; k++) {
+      var angle = k * 2 * Math.PI / PARTICLES;
+      var span = document.createElement('span');
+      span.style.left = left + 'px';
+      span.style.top = top + 'px';
+      span.style.setProperty('translate', (RADIUS * Math.cos(angle)).toFixed(2) + 'px '
+        + (RADIUS * Math.sin(angle)).toFixed(2) + 'px');
+      layer.appendChild(span);
+      spans.list.push(span);
+    }
+    bursts++;
+    return spans;
+  }
+
+  function starOn(btn) {
+    var spans = burst(btn);
+    var handle = M.play('star-on', btn, spans ? { particles: spans.list } : undefined);
+    if (!spans) return;
+    if (!handle) { removeBurst(spans); return; }
+    var done = function () { removeBurst(spans); };
+    handle.finished.then(done);
+    setTimeout(done, M.tokens.medMax + 100);
+  }
+
+  onState('articleStarChanged', 'isStarred', function (id, value) {
+    if (reverting.delete(id)) { shown.star.set(id, value); return; }
+    changed(shown.star, id, starNow(id), value, function () {
+      controls(STAR, id).filter(onScreen).forEach(function (btn) {
+        if (value) starOn(btn);
+        else M.play('star-off', btn);
+      });
+    });
+  });
+
+  // A failed star request. This runs in capture, before app.js (on <body>) sends the old
+  // value again: that event is a return, not a change.
+  function starFailed(e) {
+    var elt = e.detail && e.detail.elt;
+    var btn = elt && elt.closest ? elt.closest(STAR) : null;
+    var owner = btn && btn.closest('[data-article-id]');
+    if (!owner) return;
+    var id = owner.getAttribute('data-article-id');
+    reverting.add(id);
+    // app.js answers within this dispatch, if it answers at all.
+    setTimeout(function () { reverting.delete(id); }, 0);
+    Promise.resolve().then(function () { M.play('revert', btn); });
+  }
+
+  document.addEventListener('htmx:responseError', starFailed, true);
+  document.addEventListener('htmx:sendError', starFailed, true);
+
+  // The row's opacity stays with CSS (§6.8, rule 3): only its dot moves.
+  onState('articleReadChanged', 'isRead', function (id, value) {
+    changed(shown.read, id, readNow(id), value, function () {
+      var row = rowOf(id);
+      var dot = row && row.querySelector('.rf-unread-dot');
+      if (dot && onScreen(dot)) M.play('read-dot', dot, { read: value });
+    });
+  });
+
+  // The row stays where it is, so no snapshot and no FLIP.
+  onState('articleArchiveChanged', 'isArchived', function (id, value) {
+    changed(shown.archive, id, archivedNow(id), value, function () {
+      var row = rowOf(id);
+      var mark = row && row.querySelector('[data-archived-indicator]');
+      (mark ? [mark] : []).concat(controls(ARCHIVE, id)).filter(onScreen).forEach(function (el) {
+        M.play('pop', el);
+      });
+    });
+  });
 
   // === counters, wave, AI (s2-T13) ==============================================
+  //
+  // A counter pops when its number changes, whoever wrote it. The text is already final
+  // and this layer never writes it. One memory per counter: its own observer, the body
+  // observer and htmx:afterSettle all end in count(), so one change gives one pop.
+  // Background refreshes count too: nothing here asks whether a request was a poll.
+
+  var COUNTERS = '#sidebar .mark-read-badge, [data-saved-count], [id^="label-badge-"] .mark-read-badge, '
+    + '#mobile-title-count, #article-list [data-view-unread-count], [data-motion-count]';
+  // What can be a counter, without the ancestors COUNTERS asks for: a search inside a
+  // node filtered by matches(COUNTERS).
+  var CANDIDATES = '.mark-read-badge, [data-saved-count], #mobile-title-count, '
+    + '[data-view-unread-count], [data-motion-count]';
+  var HOLDER = '[id^="label-badge-"], [id^="feed-badge-"], [id^="saved-count-"]';
+  var POPS = 8;
+  var WAVE_ROWS = 12;
+  var WAVE_STEP = 15; // ms
+  var BUSY_DELAY = 150; // ms: a quick answer never shows the spinner fading
+  var BUSY_WAIT = 10000; // ms: a spinner that has not arrived by then is not awaited
+  var AI_ID = /^ai-(summary|context)-\d+$/;
+  var POLL_STUB = '[hx-trigger*="every"], .ai-loading-indicator';
+
+  M.definePreset('count-pop', {
+    keys: ['scale'], budget: M.tokens.fastMax, frequent: true,
+    build: function (t, opts) {
+      return [springStep(t, { scale: [1, opts.big ? 1.25 : 1.15, L.REST] }, 'press', M.tokens.fastMax)];
+    },
+  });
+
+  // opts.items: the dots, top to bottom.
+  M.definePreset('mark-all-wave', {
+    keys: ['scale', 'opacity'], budget: 300,
+    build: function (t, opts) {
+      return (opts.items || []).map(function (dot, i) {
+        var step = dotStep(dot, true);
+        step.delay = i * WAVE_STEP;
+        return step;
+      });
+    },
+  });
+
+  M.definePreset('busy-in', {
+    keys: ['opacity'], budget: BUSY_DELAY + M.tokens.fast,
+    build: function (t) {
+      return [{ target: t, frames: { opacity: [0, L.REST] }, duration: M.tokens.fast, delay: BUSY_DELAY }];
+    },
+  });
+
+  // What names a counter across a replacement: the badge holder's id, its own id, else
+  // the view its sidebar link opens (most sidebar badges sit under no id of their own).
+  // One without a name is known only as long as its element lives.
+  function counterKey(el) {
+    var holder = el.closest(HOLDER);
+    if (holder) return holder.id;
+    if (el.id) return el.id;
+    var link = el.closest('#sidebar a[hx-get]');
+    return link ? 'view ' + link.getAttribute('hx-get') : null;
+  }
+
+  var byElement = new WeakMap(); // counter -> its last number
+  var byKey = new Map(); // key -> the last number under it
+  var popping = 0;
+
+  function countersIn(node) {
+    return [node].concat(Array.prototype.slice.call(node.querySelectorAll(CANDIDATES)))
+      .filter(function (el) { return el.matches(COUNTERS); });
+  }
+
+  // The number a counter shows, or null: hidden, empty, or only the wrapper of a badge
+  // that is a counter itself.
+  function numberOf(el) {
+    if (isHidden(el) || el.querySelector('.mark-read-badge')) return null;
+    var digits = el.textContent.replace(/\D/g, '');
+    return digits ? Number(digits) : null;
+  }
+
+  function pop(el, big) {
+    if (popping >= POPS || !onScreen(el)) return;
+    var handle = M.play('count-pop', el, { big: big });
+    if (!handle) return;
+    popping++;
+    var held = true;
+    function free() {
+      if (!held) return;
+      held = false;
+      popping--;
+    }
+    handle.finished.then(free);
+    // A badge a swap takes away mid-flight may report no end.
+    setTimeout(free, M.tokens.fastMax + 100);
+  }
+
+  // Records what the counter shows now; a number that differs from the one last known
+  // pops. A first sight never does, and a hidden counter is forgotten.
+  function count(el) {
+    var key = counterKey(el);
+    var n = numberOf(el);
+    if (n === null) {
+      if (isHidden(el)) {
+        byElement.delete(el);
+        if (key) byKey.delete(key);
+      }
+      return;
+    }
+    var old = key ? byKey.get(key) : byElement.get(el);
+    byElement.set(el, n);
+    if (key) byKey.set(key, n);
+    if (old !== undefined && old !== n) pop(el, Math.abs(n - old) > 1);
+  }
+
+  var textObserver = window.MutationObserver && new window.MutationObserver(function (records) {
+    records.forEach(function (r) {
+      var el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+      el = el && el.closest(COUNTERS);
+      if (el && el.isConnected) count(el);
+    });
+  });
+
+  function watch(el) {
+    // Observing a node again only replaces the options.
+    if (textObserver) textObserver.observe(el, { childList: true, characterData: true, subtree: true });
+    count(el);
+  }
+
+  onMutations(function (records, added) {
+    added.forEach(function (node) {
+      if (node.isConnected) countersIn(node).forEach(watch);
+    });
+    // Hidden or shown again.
+    records.forEach(function (r) {
+      if (r.type === 'attributes' && r.target.matches(COUNTERS)) watch(r.target);
+    });
+  });
+
+  function watchAll() { if (document.body) countersIn(document.body).forEach(watch); }
+
+  if (document.readyState === 'complete') watchAll();
+  else {
+    document.addEventListener('DOMContentLoaded', function () { setTimeout(watchAll, 0); });
+    window.addEventListener('load', watchAll);
+  }
+
+  // --- a finished AI block, and the spinner of a new one ------------------------
+
+  var finishing = new Map(); // block id -> { el: the poll stub, holder: its response }
+  var awaited = new Map(); // block id -> { el: the block, holder, timer }
+
+  // What is about to be replaced: counters not seen yet, and an AI poll stub.
+  function before(target) {
+    if (!target || target.nodeType !== 1) return;
+    countersIn(target).forEach(watch);
+    if (response && AI_ID.test(target.id) && target.matches(POLL_STUB)) {
+      finishing.set(target.id, { el: target, holder: response.config });
+    }
+    var wait = awaited.get(target.id);
+    if (response && wait && wait.el === target) wait.holder = response.config;
+  }
+
+  window.addEventListener('htmx:beforeSwap', function (e) {
+    var d = e.detail || {};
+    if (d.shouldSwap && !e.defaultPrevented) before(d.target);
+  });
+
+  document.addEventListener('htmx:oobBeforeSwap', function (e) {
+    before(e.detail && e.detail.target);
+  }, true);
+
+  // The element now under this id, once the response that replaced entry.el has
+  // settled it (before that it still wears the old classes); the entry is then done.
+  function arrived(map, id, entry, config) {
+    if (entry.holder !== config) return null;
+    var el = document.getElementById(id);
+    if (!el || el === entry.el) return null;
+    map.delete(id);
+    clearTimeout(entry.timer);
+    return el;
+  }
+
+  onSettled(function (e) {
+    if (e.target && e.target.nodeType === 1 && e.target.isConnected) countersIn(e.target).forEach(watch);
+    var config = e.detail && e.detail.requestConfig;
+    if (!config) return;
+    finishing.forEach(function (entry, id) {
+      var el = arrived(finishing, id, entry, config);
+      if (el && !el.matches(POLL_STUB) && onScreen(el)) M.play('fade-up', el);
+    });
+    awaited.forEach(function (entry, id) {
+      var el = arrived(awaited, id, entry, config);
+      if (el && el.matches(POLL_STUB) && onScreen(el)) M.play('busy-in', el);
+    });
+  });
+
+  onReleased(function (holder) {
+    finishing.forEach(function (entry, id) { if (entry.holder === holder) finishing.delete(id); });
+  });
+
+  // Capture: before app.js asks for the spinner.
+  document.addEventListener('summaryStarted', function (e) {
+    var id = e.detail && 'ai-summary-' + e.detail.id;
+    var block = id && document.getElementById(id);
+    if (!block) return;
+    var earlier = awaited.get(id);
+    if (earlier) clearTimeout(earlier.timer);
+    awaited.set(id, {
+      el: block, holder: null,
+      timer: setTimeout(function () { awaited.delete(id); }, BUSY_WAIT),
+    });
+  }, true);
+
+  // The wave runs over the rows still unread on screen. A list that redraws at once
+  // takes it along; the counters pop on their own path.
+  document.addEventListener('rf:markedall', function (e) {
+    var list = listBox();
+    if (!list || !(e.detail && e.detail.count > 0)) return;
+    var dots = Array.prototype.filter.call(
+      list.querySelectorAll('.article-row[data-is-read="false"] .rf-unread-dot'), onScreen);
+    if (dots.length) M.play('mark-all-wave', list, { items: dots.slice(0, WAVE_ROWS) });
+  }, true);
 
   // === article (s2-T14) =========================================================
+  //
+  // The entrance in an article panel is on the new <article>, never on its wrapper: the
+  // chat modal (fixed inset-0) comes beside the article in the same swap, and a
+  // translate on their parent would pin it to the parent instead of the window.
+
+  var PANEL = 'article-detail';
+  var INLINE = 'inline-article-detail-content';
+
+  // Once per element; one out of view is marked and stays still.
+  function enterArticle(box, name) {
+    var article = box.querySelector('article');
+    if (!article || article.hasAttribute(DONE) || box.closest(SKIP) || !rendered(article)) return;
+    article.setAttribute(DONE, '');
+    if (inView(article)) M.play(name, article);
+  }
+
+  // A swap of the panel that no View Transition animates: j/k, a vetoed transition,
+  // "Next" on a phone, the answer that lands in a raised story overlay.
+  document.addEventListener('htmx:afterSwap', function (e) {
+    var target = e.detail && e.detail.target;
+    if (!target || e.target !== target || target.id !== PANEL || L.vtSwap(target)) return;
+    enterArticle(target, 'fade-up-short');
+  });
+
+  // The inline article, once htmx has settled it.
+  onSettled(function (e) {
+    var target = e.detail && e.detail.target;
+    if (target && target.id === INLINE && target.isConnected) enterArticle(target, 'fade-up');
+  });
+
+  // j/k open a row with a click of their own on the row itself (app.js _kbOpenRow): the
+  // row the cursor moved to flashes. The swipe's click lands on a control inside it.
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!e.isTrusted && t && t.nodeType === 1 && t.matches('.article-row')) M.play('flash', t);
+  }, true);
 
   // === swipe (s2-T15) ===========================================================
+  //
+  // read.js moves a swiped row with its inline transform and clears it on release; the
+  // way back is a translate of this layer, which adds to no transform of read.js.
+
+  var snapping = new WeakSet(); // rows a snap was started on
+
+  // opts.from: where the finger left the row, in px. Without a distance there is no step.
+  M.definePreset('swipe-snap', {
+    keys: ['translate'], budget: M.tokens.fastMax, frequent: true,
+    build: function (t, opts) {
+      if (!opts.from) return [];
+      snapping.add(t);
+      return [springStep(t, { translate: [opts.from + 'px 0px', L.REST] }, 'snap', M.tokens.fastMax)];
+    },
+  });
+
+  M.definePreset('swipe-commit', {
+    keys: ['scale'], budget: M.tokens.fast, frequent: true,
+    build: function (t) { return [{ target: t, frames: { scale: [1, 1.25, L.REST] }, duration: M.tokens.fast }]; },
+  });
+
+  // A finger on a row owns it at once. Capture, so before read.js: playing the snap with
+  // no distance stops the row's running one (play stops what shares its key) and adds
+  // nothing.
+  document.addEventListener('pointerdown', function (e) {
+    var t = e.target;
+    var row = t && t.closest ? t.closest('.article-row') : null;
+    if (row && snapping.delete(row)) M.play('swipe-snap', row);
+  }, true);
+
+  // The drag passed the commit point: the icon of what releasing will do answers.
+  document.addEventListener('rf:swipearmed', function (e) {
+    var row = e.target;
+    var dir = e.detail && e.detail.dir;
+    if (!row || !row.querySelector || (dir !== 'right' && dir !== 'left')) return;
+    var icon = row.querySelector(dir === 'right' ? '[data-star-btn]' : '.rf-unread-dot');
+    if (icon) M.play('swipe-commit', icon);
+  });
 })();

@@ -302,5 +302,5 @@ test('motion enter: #article-list cascades on navigation, the append cascades on
   await wait(350);
   t.$('r1').click();
   await t.reply(item('plainly', 'data-motion="fade-up"'));
-  assert.deepEqual(t.played(), ['fade-up plainly'], 'without a transition it plays');
+  assert.deepEqual(t.played(), ['flash r1', 'fade-up plainly'], 'without a transition it plays; a script click flashes the row');
 });
