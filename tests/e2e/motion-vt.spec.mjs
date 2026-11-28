@@ -284,7 +284,14 @@ test.describe('three columns', () => {
     }, at);
     testInfo.annotations.push({ type: 'closing palette, first and last frame', description: JSON.stringify([seen[0], seen.at(-1), seen.length]) });
     expect(seen.filter((f) => f.hitInside), 'frames in which the closing dialog catches the pointer').toEqual([]);
-    expect(seen.at(-1).pointerEvents).toBe('none');
+    // pointer-events is part of the exit transition (allow-discrete: it flips half way),
+    // so its value is read once the exit has finished, however few frames a loaded host
+    // painted. The hit test above holds in every phase.
+    const resting = await dlg.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})));
+      return getComputedStyle(el).pointerEvents;
+    });
+    expect(resting).toBe('none');
     // WebKit runs no exit on a closing dialog; there the rule holds from the first frame.
     if (browserName === 'webkit') expect(seen[0].pointerEvents).toBe('none');
   });

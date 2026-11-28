@@ -19,6 +19,9 @@
 // Markup opts in with data-motion="fade-up|fade-up-short|pop|list-enter";
 // RFMotion.enter(root) plays each element once and marks it data-motion-done (the
 // /dev/ui gallery calls it). Nothing plays on first paint.
+// play() options of the presets here: fade-up and fade-up-short take dy (px, signed, at
+// most their own distance); list-enter takes items, and max and step (ms), each only
+// below its stagger token.
 // data-motion-press="off|soft" tunes the press.
 (function () {
   'use strict';
@@ -304,9 +307,12 @@
     return r.bottom >= 0 && r.right >= 0 && r.top <= h && r.left <= w;
   }
 
+  // opts.dy: where it comes from, in px; a negative one is from above.
   function fadeUp(distance, duration) {
-    return function (target) {
-      return [{ target: target, frames: { opacity: [0, REST], translate: ['0px ' + distance + 'px', REST] }, duration: duration }];
+    return function (target, opts) {
+      var dy = opts && opts.dy;
+      if (!(typeof dy === 'number' && Math.abs(dy) <= distance)) dy = distance;
+      return [{ target: target, frames: { opacity: [0, REST], translate: ['0px ' + dy + 'px', REST] }, duration: duration }];
     };
   }
 
@@ -344,11 +350,14 @@
   // Every further item in view is held invisible (a 1 ms opacity step) until the last
   // animated one starts, so it appears together with it; items out of view get nothing.
   // The items are opts.items (an array of elements) when given, else the children.
+  // opts.max and opts.step (ms) may only lower the tokens.
   definePreset('list-enter', {
     keys: ['opacity', 'translate'], budget: tokens.medMax,
     build: function (t, opts) {
       var max = staggerMax();
       var step = staggerStep();
+      if (typeof opts.max === 'number' && opts.max >= 1 && opts.max < max && opts.max === Math.floor(opts.max)) max = opts.max;
+      if (typeof opts.step === 'number' && opts.step > 0 && opts.step < step) step = opts.step;
       var items = opts.items || t.children;
       var out = [];
       var shown = 0;

@@ -28,7 +28,7 @@
         {%- set _ = regular_filters.append(f) -%}
       {%- endif -%}
     {%- endfor -%}
-    <ul class="space-y-3">
+    <ul class="space-y-3" data-motion-flip>
       {% for f in regular_filters + late_filters %}
       {%- set fields = f.conditions | map(attribute='field') | list -%}
       {%- set is_late = fields | select('in', late_fields) | list | length > 0 -%}

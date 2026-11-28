@@ -10,7 +10,7 @@ import {
   deviceStorage, apiArticle, aiJobs, appliedOps, userExists, coldLaunch, seedOfflineDevice,
 } from './helpers.mjs';
 import { APP_ORIGIN, WORK } from './env.mjs';
-import { instrument } from './motion-helpers.mjs';
+import { instrument, recorder, clearRecorded } from './motion-helpers.mjs';
 
 // ---- page helpers --------------------------------------------------------------------
 
@@ -955,6 +955,59 @@ test.describe.serial('logout and accounts', () => {
     await expect(page).toHaveURL(/\/login\?deleted=1/, { timeout: 30_000 });
     await expectWiped(page);
     expect(userExists(s.carol.email)).toBe(false);
+  });
+});
+
+// Motion s3 (design e2e 6): the banner enters once, from above, although it is drawn
+// anew on every pending count, and the logout dialog pops, all under the page's CSP.
+test.describe.serial('motion offline overlays', () => {
+  let s;
+  test.beforeAll(() => { s = seed(); });
+
+  test('offline: the banner enters from above once and the logout dialog pops', async ({ page, context }) => {
+    await page.addInitScript(instrument);
+    await page.addInitScript(recorder);
+    await page.addInitScript(() => {
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        window.__csp.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`);
+      });
+    });
+    await readyAlice(page, s);
+    await openList(page, '');
+    expect(await openArticle(page, s.articles.w2.id)).toBeNull();
+    await page.evaluate(() => window.RFMotion.idle());
+    await clearRecorded(page);
+
+    const banner = page.locator('[data-rf-slot="offline-banner"] [data-rf-offline-banner]');
+    await expect(banner).toHaveCount(0);
+    const entrances = () => page.evaluate(() => window.RFMotion.trace
+      .filter((r) => r.name === 'fade-up' && r.target.matches('[data-rf-offline-banner]')).length);
+    await context.setOffline(true);
+    await expect(banner).toHaveText('Offline');
+    await expect.poll(entrances).toBe(1);
+    const from = await page.evaluate(() => window.__rec.anims
+      .filter((a) => a.cls.includes('alert') && a.frames.translate).map((a) => a.frames.translate[0]));
+    expect(from).toEqual(['0px -8px']);
+
+    // A queued change draws the banner again.
+    expect((await menuAction(page, s.articles.w2.id, '[data-header-star]', `/htmx/articles/${s.articles.w2.id}/star`)).offline).toBe('1');
+    await expect(banner).toHaveText(/Offline · 1 action waiting/);
+    await page.evaluate(() => window.RFMotion.idle());
+    expect(await entrances()).toBe(1);
+
+    await logoutForm(page);
+    const dialog = page.locator('[data-rf-logout-dialog]');
+    await expect(dialog).toContainText('1 change not synced yet');
+    const pops = () => page.evaluate(() => window.RFMotion.trace.filter((r) => r.name === 'pop')
+      .map((r) => (r.target.matches('[data-rf-logout-dialog] > :first-child') ? 'panel' : window.__label(r.target))));
+    await expect.poll(pops).toEqual(['panel']);
+    await expect.poll(() => page.evaluate(() => window.__rec.anims
+      .filter((a) => a.el.matches('[data-rf-logout-dialog] > *')).map((a) => a.alive || a.finished))).toContain(true);
+    await dialog.locator('[data-rf-logout-choice="cancel"]').click();
+    await expect(dialog).toHaveCount(0);
+    expect(await entrances()).toBe(1);
+    expect(await page.evaluate(() => [window.__csp, window.__rec.errors])).toEqual([[], []]);
   });
 });
 

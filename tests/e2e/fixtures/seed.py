@@ -248,6 +248,13 @@ async def seed(out: Path) -> None:
             await state(db, motion, art, saved_at=NOW - timedelta(hours=hours))
         # A story is the articles that share the id of its oldest one.
         m[13].story_id = m[14].story_id = m[14].id
+        # Rows for the pending-delete specs: three labels, and two empty feeds beside the
+        # first (their titles sort after it), so the Sources table has three rows.
+        m_labels = [Label(user_id=motion.id, name=f"Motion {c}", color=colour, position=i)
+                    for i, (c, colour) in enumerate((("A", "#2563eb"), ("B", "#16a34a"), ("C", "#9333ea")))]
+        db.add_all(m_labels)
+        m_feeds = [await make_feed(db, motion, slug, title, None)
+                   for slug, title in (("motion-spare", "Motion Spare"), ("motion-tail", "Motion Tail"))]
         await db.commit()
 
         data = {
@@ -265,6 +272,8 @@ async def seed(out: Path) -> None:
                 "articles": {"first": m[1].id, "second": m[2].id,
                              "saved": [v.id for v in m_saved], "read": [v.id for v in m_read]},
                 "story": {"id": m[14].id, "articles": [m[13].id, m[14].id]},
+                "labels": [v.id for v in m_labels],
+                "feeds": [v.id for v in m_feeds],
             },
         }
     await engine.dispose()

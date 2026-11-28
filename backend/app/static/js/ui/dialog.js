@@ -10,9 +10,26 @@
 //     closes (button, Escape, a form with method="dialog", Basecoat's drawer backdrop).
 //     A target that is not a <dialog> but has a toggle() method (a Basecoat sidebar
 //     after basecoat.js initialised it) is toggled.
-//   - data-rf-close inside a dialog: a click closes that dialog. It goes through
-//     dialog.close(), so Basecoat's drawer plays its closing transition.
+//   - data-rf-close inside a dialog: a click closes that dialog, through
+//     dialog.close().
 // An unknown or empty id does nothing: no error, no log, the default action stays.
+//
+// Sheets (dialog.drawer) close natively and at once (motion design §6.4.2). Basecoat's
+// drawer.js replaces a sheet's close() with a wrapper that sets data-closing and waits
+// for the CSS transition, holding the page behind the sheet. After each
+// basecoat:initialized of a sheet, and once at load for the sheets already initialised,
+// close() is set back to HTMLDialogElement.prototype.close (the vendor file stays as it
+// is). Basecoat's Escape and backdrop handlers call close() on the sheet, so they close
+// at once as well. The exit is CSS only (styles/motion.css).
+// Basecoat closes on the backdrop's pointerup, which a touch delivers before its
+// compatibility mouse events and click: with the sheet no longer modal they would land
+// on the page behind. A touchend that started on the sheet itself (its backdrop) is
+// therefore cancelled. Mouse input sends no touchend; touches on the content keep theirs.
+//
+// Focus return: one capture listener for close on document (the event does not bubble).
+// It acts for a dialog opened here that is closed when the event arrives. The browser
+// queues the event, so one from the previous opening can arrive after a reopen: it finds
+// the dialog open and leaves it, and the entry for the new opener, alone.
 //
 // Basecoat sidebars (.sidebar, ui/nav.html sidebar macro). The vendored sidebar.js
 // decides the open state once at init (innerWidth against data-breakpoint, default
@@ -30,8 +47,9 @@
 //     is inert, and a data-rf-open click that opens it moves focus to its first
 //     control; when the overlay closes, focus returns to the opener (s3 C6c).
 // Global: one click and one keydown listener on document, one capture listener for
-// basecoat:initialized, one matchMedia listener per sidebar breakpoint and one
-// MutationObserver for sidebar aria-hidden.
+// basecoat:initialized and one for close, one touchend listener per sheet, one
+// matchMedia listener per sidebar breakpoint and one MutationObserver for sidebar
+// aria-hidden.
 (function () {
   'use strict';
 
@@ -48,19 +66,35 @@
     }
   }
 
-  function returnFocus(event) {
-    var dialog = event.currentTarget;
-    var opener = openers.get(dialog);
-    openers.delete(dialog);
-    focusQuietly(opener);
-  }
-
   function open(dialog, opener) {
     if (dialog.open) return;
     openers.set(dialog, opener);
-    // close does not bubble, so each opening adds its own one-shot listener.
-    dialog.addEventListener('close', returnFocus, { once: true });
     dialog.showModal();
+  }
+
+  // close does not bubble: caught in the capture phase.
+  document.addEventListener('close', function (event) {
+    var dialog = event.target;
+    if (!dialog || dialog.tagName !== 'DIALOG' || dialog.open || !openers.has(dialog)) return;
+    var opener = openers.get(dialog);
+    openers.delete(dialog);
+    focusQuietly(opener);
+  }, true);
+
+  // --- sheets ---
+
+  // The touch's target stays the sheet even after pointerup has closed it.
+  function swallowBackdropTap(event) {
+    if (event.target === event.currentTarget && event.cancelable) event.preventDefault();
+  }
+
+  // An own property, so it shadows Basecoat's wrapper (also an own property). The same
+  // listener function is added once, however often Basecoat initialises the sheet.
+  function adoptSheet(el) {
+    if (el && el.tagName === 'DIALOG' && el.classList.contains('drawer')) {
+      el.close = HTMLDialogElement.prototype.close;
+      el.addEventListener('touchend', swallowBackdropTap, { passive: false });
+    }
   }
 
   // --- sidebars ---
@@ -207,10 +241,16 @@
   }
 
   // basecoat:initialized does not bubble: catch it in the capture phase. It covers
-  // sidebars that Basecoat initialises later (htmx swaps, its MutationObserver).
+  // sidebars and sheets that Basecoat initialises later (htmx swaps, its
+  // MutationObserver). Basecoat dispatches it after wrapping a sheet's close().
   document.addEventListener('basecoat:initialized', function (event) {
     watchSidebar(event.target);
+    adoptSheet(event.target);
   }, true);
+
+  // Sheets initialised before this script ran.
+  var sheets = document.querySelectorAll('.drawer[data-drawer-initialized]');
+  for (var s = 0; s < sheets.length; s++) adoptSheet(sheets[s]);
 
   // Basecoat closes a mobile sidebar itself on a link or backdrop click.
   if (typeof MutationObserver === 'function') {

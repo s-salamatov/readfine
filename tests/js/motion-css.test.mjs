@@ -135,6 +135,12 @@ test('motion css: Basecoat components and shell get 0.01 ms under reduced motion
   }
 });
 
+test('motion css: under reduced motion popover content takes its visibility from the popover at once', () => {
+  // Basecoat focuses an [autofocus] field on the popover's transitionend. A descendant that
+  // transitions the visibility it inherits is still hidden then (WebKit), so no focus.
+  assert.equal(declsFor(motionRules().filter(isReduced), '[data-popover] *')['transition-property'], 'opacity !important');
+});
+
 test('motion css: the cross-document transition is declared only under no-preference and capped', () => {
   const all = [...motionRules(), ...inputRules()];
   const vt = all.filter((r) => r.selectors.includes('@view-transition'));
@@ -251,11 +257,92 @@ test('motion css: closing overlays stop catching the pointer at once and exit on
     assert.equal(d['transition-timing-function'], 'var(--rf-ease-in)', `${sel} exit easing`);
   }
   assert.equal(declsFor(plain, ".toaster .toast[aria-hidden='true']")['transition-duration'], 'var(--t-fast-max)');
+  // A sheet closes natively (ui/dialog.js): the dialog, its backdrop and its panel leave
+  // together, whatever the motion preference (the reduced block still wins with 0.01 ms).
+  for (const sel of ['.drawer:not([open])', '.drawer:not([open])::backdrop', '.drawer:not([open]) > *']) {
+    const d = declsFor(rules, sel, (r) => r.media.length === 0);
+    assert.equal(d['transition-duration'], 'var(--t-fast-max)', `${sel} exit duration`);
+    assert.equal(d['transition-timing-function'], 'var(--rf-ease-in)', `${sel} exit easing`);
+    // The exit only retimes Basecoat's transition: its properties and allow-discrete stay.
+    assert.ok(!('transition' in d) && !('transition-property' in d) && !('transition-behavior' in d), sel);
+  }
+  for (const r of rules.filter(isReduced)) {
+    for (const sel of r.selectors.filter((s) => s.includes('.drawer'))) {
+      for (const prop of ['transition', 'transition-property']) {
+        assert.ok(!/^none\b/.test(r.declarations[prop] ?? ''), `${sel} { ${prop}: none } under reduced motion`);
+      }
+    }
+  }
   for (const r of plain) {
     for (const [prop, value] of Object.entries(r.declarations)) {
       assert.ok(!/(^|[^\w.-])\d*\.?\d+m?s\b/.test(value), `${r.selectors.join(', ')} { ${prop}: ${value} }: a time literal outside the reduced block`);
     }
   }
+});
+
+// The rules for this selector inside the no-preference block, and proof that none of the
+// declarations asked for sits anywhere else.
+function onlyNoPreference(rules, selector, expected) {
+  const noPref = (r) => r.media.length === 1 && NO_PREF.test(r.media[0]);
+  assert.deepEqual(declsFor(rules, selector, noPref), expected, `${selector} inside no-preference`);
+  const outside = declsFor(rules, selector, (r) => !noPref(r) && !isReduced(r));
+  for (const [prop, value] of Object.entries(expected)) assert.notEqual(outside[prop], value, `${selector} ${prop} outside no-preference`);
+}
+
+test('motion css: open panels leave scale and translate to panel-in inside no-preference, and the closed state keeps Basecoat\'s properties', () => {
+  const rules = motionRules();
+  onlyNoPreference(rules, ':is(.dialog, .alert-dialog, .command-dialog)[open] > *', { 'transition-property': 'opacity' });
+  onlyNoPreference(rules, '.drawer[open]:not([data-closing]) > *', { 'transition-property': 'transform, scale, rotate' });
+  // Nothing else narrows what an overlay transitions, so exits run on Basecoat's list.
+  const overlay = /\.(dialog|alert-dialog|command-dialog|drawer)(?![\w-])/;
+  const narrowing = rules.filter((r) => !isReduced(r)
+    && ('transition' in r.declarations || 'transition-property' in r.declarations || 'transition-behavior' in r.declarations))
+    .flatMap((r) => r.selectors).filter((s) => overlay.test(s));
+  assert.deepEqual(narrowing.slice().sort(),
+    ['.drawer[open]:not([data-closing]) > *', ':is(.dialog, .alert-dialog, .command-dialog)[open] > *']);
+});
+
+test('motion css: menus open on --t-fast-max with the overshoot curve, toasts lose Basecoat\'s entrance keyframes, inside no-preference only', () => {
+  const rules = motionRules();
+  onlyNoPreference(rules, "[data-popover][aria-hidden='false']", {
+    'transition-duration': 'var(--t-fast-max)', 'transition-timing-function': 'var(--rf-ease-overshoot)',
+  });
+  onlyNoPreference(rules, '.toaster .toast', { animation: 'none' });
+  // Closing a menu stays as it was.
+  const closing = declsFor(rules, "[data-popover][aria-hidden='true']", (r) => !isReduced(r));
+  assert.equal(closing['transition-duration'], 'var(--t-fast)');
+  assert.equal(closing['transition-timing-function'], 'var(--rf-ease-in)');
+});
+
+test('motion css: sidebar folds and the admin sidebar run on tokens, overriding the layered rules, and stay instant under reduced motion', () => {
+  const rules = motionRules();
+  for (const sel of ['#sidebar .collapsible', '#sidebar .collapsible.collapsed', '#sidebar .collapse-toggle svg']) {
+    onlyNoPreference(rules, sel, { 'transition-duration': 'var(--t-fast-max)' });
+  }
+  for (const sel of ['.sidebar > nav', '.sidebar + *']) {
+    onlyNoPreference(rules, sel, { 'transition-duration': 'var(--t-med)' });
+  }
+  // sidebar.html's own times sit in @layer utilities; motion.css is imported with no
+  // layer, so these win without !important.
+  assert.match(read('backend', 'app', 'templates', 'app', 'partials', 'sidebar.html'),
+    /@layer utilities \{[\s\S]*\.collapsible \{[^}]*transition: max-height 200ms/);
+  assert.match(stripComments(read('input.css')), /@import\s+["']\.\/styles\/motion\.css["']\s*;/);
+  assert.ok(!stripComments(read('styles', 'motion.css')).includes('@layer'));
+  const reduced = rules.filter(isReduced);
+  for (const sel of ['#sidebar *', '.sidebar *', '.sidebar + *']) {
+    assert.equal(declsFor(reduced, sel)['transition-duration'], '0.01ms !important', sel);
+  }
+});
+
+test('motion css: the phone sidebar leaves transform and visibility to sidebar-sheet inside no-preference only', () => {
+  // mobile_bars.html (frozen with the snapshot) transitions both on the sheet, closed and
+  // open. A CSS transition outranks a script animation, so it would hide sidebar-sheet and
+  // hand it a mid-transition rest value.
+  const bars = read('backend', 'app', 'templates', 'app', 'partials', 'mobile_bars.html');
+  assert.match(bars, /transition: transform 200ms ease, visibility 0s linear 200ms;/);
+  assert.match(bars, /transition: transform 200ms ease, visibility 0s;/);
+  // !important: the open rule there outweighs a selector of ours without it.
+  onlyNoPreference(motionRules(), "html[data-bucket='small'][data-sidebar-mode='hideable-up'] #sidebar", { transition: 'none !important' });
 });
 
 test('motion tokens: new motion tokens exist, durations unchanged, the dead folder flash is gone', () => {

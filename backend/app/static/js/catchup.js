@@ -92,7 +92,8 @@
       dialog.dataset.catchupBound = 'true';
       dialog.addEventListener('keydown', function (e) { if (e.key === 'Tab') trapFocus(dialog, e); });
       dialog.addEventListener('close', function () {
-        if (!state || !state.root.contains(dialog)) return;
+        // The event is queued: with the sheet open again it is the previous opening's.
+        if (dialog.open || !state || !state.root.contains(dialog)) return;
         state.sheetVersion++; cancel(state, 'sheet'); cancel(state, 'briefing'); cancel(state, 'test');
         var s = state;
         // RFDialog first returns focus to a connected opener. After a list swap,

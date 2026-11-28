@@ -95,12 +95,20 @@ def test_gallery_replays_each_stage_preset(monkeypatch):
         "press", "press-soft", "fade-up", "fade-up-short", "pop", "list-enter",
         "flash", "flip", "star-on", "star-off", "revert", "read-dot", "count-pop",
         "swipe-snap", "swipe-commit", "busy-in",
+        "panel-in", "menu-in", "toast-in", "sidebar-sheet",
     ):
         assert re.search(r'<button[^>]*data-ui-demo-play="' + name + '"', section), name
         assert section.count(f'data-ui-demo-target="{name}"') == 1, name
     assert re.search(r'<button[^>]*data-ui-demo-target="press"', section)
     soft = re.search(r'<div[^>]*data-ui-demo-target="press-soft"[^>]*>', section)
     assert soft and 'data-motion-press="soft"' in soft.group(0)
+    # menu-in plays on the menu's items; none of these demos is a Basecoat component.
+    menu = re.search(r'<div[^>]*data-ui-demo-target="menu-in"[^>]*>(.*?)</div>', section, re.S).group(1)
+    assert len(re.findall(r'<button[^>]*role="menuitem"', menu)) == 3
+    for name in ("panel-in", "menu-in", "toast-in", "sidebar-sheet"):
+        demo = re.search(r'<div[^>]*data-ui-demo-target="' + name + r'"[^>]*>', section)
+        assert demo and "data-popover" not in demo.group(0) and 'role="menu"' not in demo.group(0), name
+        assert not re.search(r'class="[^"]*\btoast\b[^-"]', demo.group(0)), name
     scripts = re.findall(r"<script nonce=[^>]*>(.*?)</script>", html, re.S)
     script = next(s for s in scripts if "RFMotion.enter(document)" in s)
     assert "RFMotion.play(" in script

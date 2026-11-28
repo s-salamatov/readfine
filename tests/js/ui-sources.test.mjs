@@ -284,6 +284,82 @@ test('sources: sheet lifecycle survives boosted swaps', async () => {
   } finally { dom.window.close(); }
 });
 
+test('sources: a late close event of the previous opening leaves the reopened sheet loading', async () => {
+  const { dom, w, d, requests, event, reply, click, tick } = setup();
+  try {
+    const opener = d.getElementById('add'), sheet = d.getElementById('rf-source-sheet');
+    opener.focus(); click(opener); await flush();
+    reply(requests[0], form);
+    // A native close queues its event: reopen before it is delivered.
+    sheet.close = () => sheet.removeAttribute('open');
+    sheet.close();
+    click(opener); await flush();
+    assert.equal(sheet.open, true);
+    assert.equal(requests.length, 2);
+    sheet.dispatchEvent(new w.Event('close'));
+    await flush();
+    assert.equal(d.getElementById('rf-source-sheet-body').textContent, 'Loading…');
+    reply(requests[1], form);
+    assert.ok(d.querySelector('#rf-source-sheet-body #feed-subscribe-form'), 'the reopened sheet takes its reply');
+    // The real close still releases the inputs.
+    sheet.close(); sheet.dispatchEvent(new w.Event('close'));
+    tick(250);
+    assert.equal(d.getElementById('rf-source-sheet-body').childNodes.length, 0);
+  } finally { dom.window.close(); }
+});
+
+test('sources: a closed sheet keeps its content for the exit, then releases it', async () => {
+  const { dom, w, d, requests, reply, click, tick } = setup();
+  try {
+    const opener = d.getElementById('add'), sheet = d.getElementById('rf-source-sheet');
+    const body = d.getElementById('rf-source-sheet-body'), panel = sheet.firstElementChild;
+    sheet.close = () => { sheet.removeAttribute('open'); sheet.dispatchEvent(new w.Event('close')); };
+    const load = async () => { click(opener); await flush(); reply(requests.at(-1), form); };
+    const ended = target => target.dispatchEvent(new w.Event('transitionend', { bubbles: true }));
+
+    await load();
+    sheet.close();
+    assert.ok(body.querySelector('form'), 'still there while the sheet slides out');
+    ended(body.querySelector('button')); // a descendant's own transition is not the exit
+    assert.ok(body.querySelector('form'));
+    ended(panel);
+    assert.equal(body.childNodes.length, 0, 'released at the end of the exit');
+
+    await load();
+    body.querySelector('[name="fetch_auth_pass"]').value = 'fixture-credential';
+    sheet.close();
+    tick(249);
+    assert.ok(body.querySelector('form'));
+    tick(1); // no transitionend (WebKit runs no exit)
+    assert.equal(body.childNodes.length, 0, 'released without a transition');
+
+    // A reopened sheet is never wiped, by the old timer or a late transitionend.
+    await load();
+    sheet.close();
+    click(opener); await flush();
+    ended(panel);
+    tick(250);
+    assert.equal(body.textContent, 'Loading…');
+
+    // The old exit's timer does not cut the next exit short.
+    reply(requests.at(-1), form);
+    sheet.close(); tick(100);
+    await load();
+    sheet.close(); tick(200);
+    assert.ok(body.querySelector('form'));
+    tick(50);
+    assert.equal(body.childNodes.length, 0);
+
+    // An open() that never shows (offline) must not keep the closed sheet's inputs.
+    await load();
+    sheet.close();
+    Object.defineProperty(w.navigator, 'onLine', { configurable: true, value: false });
+    w.RFSources.open('/sources/add', opener);
+    tick(250);
+    assert.equal(body.childNodes.length, 0);
+  } finally { dom.window.close(); }
+});
+
 test('sources: discovery ignores stale results and surfaces transport failures', async () => {
   // Breaks: eager request, un-cancelled timer, stale response/title, candidate re-fetch,
   // silent network/rate/login failure or credential persistence.
