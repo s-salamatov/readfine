@@ -120,6 +120,10 @@ categories:
           cascade in, removed rows let their neighbours slide up, the star (with
           sparks), read, archive and unread counters answer with a short
           animation, an opening article fades in, and a swiped row springs back.
+          Dialogs, the command palette and sheets come in on a spring and sheets
+          close at once; menus, toasts, tabs, folding sections, the label picker
+          and the phone menu get a short entrance, and Undo after a delete brings
+          the row back with a fade and a flash.
           With reduced motion turned on in your system, that movement is off, and
           dialogs, sheets, menus and toasts open and close instantly.
       - title: Reading typography

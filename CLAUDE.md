@@ -303,9 +303,35 @@ readfine.app.
   entrance (a finished AI block still fades up). `settle:0ms` is added to the swaps of the
   inline article, of an AI poll block and of the AI block a new summary is about to mark
   busy, and to an article swap that opens in a View Transition
+- Overlays and reveals are bound by a selector registry in `motion-presets.js`, not by
+  macro attributes: the overlay macros are in the offline snapshot, and no module calls
+  the layer. With a `toggle` listener for `<details>` and an `<html>` class observer for
+  the phone sidebar beside it, the wiring covers dialogs, the palette and sheets
+  (`panel-in`; the search and feedback overlays too), menus (`menu-in`), toasts
+  (`toast-in`), palette results, tab panels, `<details>`, the label picker,
+  pending-delete rows, a long-press row button, the offline banner (only into an empty
+  slot), the logout panel and the phone sidebar (`sidebar-sheet {open}`, the only preset
+  with the `visibility` exception). A new overlay surface seen through an attribute or
+  child change is a registry entry. Reveals set no `data-motion-done` and play again each
+  time. A `<details>` that is open at start or inserted open plays nothing. `list-enter`
+  also takes lower `max` and `step`; `fade-up` and `fade-up-short` take a signed `dy` no
+  larger than their own distance
+- Overlay CSS in `styles/motion.css` leaves what a preset moves to the preset: an open
+  dialog or palette panel transitions only `opacity`, an open sheet panel not
+  `translate`, Basecoat's toast keyframes are off, and the phone sidebar has
+  `transition: none !important` without reduced motion (a CSS transition outranks the
+  script animation). Under reduced motion `[data-popover] *` transitions only `opacity`,
+  so that WebKit can focus an `[autofocus]` field
+- Sheets close natively and at once: after `basecoat:initialized` (and at load)
+  `ui/dialog.js` sets a sheet's `close` back to `HTMLDialogElement.prototype.close`; do
+  not call or restore Basecoat's drawer wrapper. The exit is CSS. The `close` event is
+  queued, so a listener must return when the dialog is open again (`dialog.js` has one
+  capture listener on `document` for focus return; `palette.js`, `sources.js` and
+  `catchup.js` guard their own)
 - Opt-in hooks: `data-motion-flip` (like `#article-list`: when a child is removed or
-  hidden, its siblings slide into place), `data-motion-count` (a changed number pops),
-  `data-motion-skip` (no entrance inside; `RFMotion.enter` ignores it),
+  hidden, its siblings slide into place; also on the pending-delete containers of the
+  Sources table and the Labels and Filters lists), `data-motion-count` (a changed number
+  pops), `data-motion-skip` (no entrance inside; `RFMotion.enter` ignores it),
   `data-motion-press="off|soft"`, `data-motion-transition` (a swap target that may open
   in a View Transition; on `#article-detail`), and `data-rf-motion-trace` on `<html>`
   (fills `RFMotion.trace` for tests)
