@@ -24,7 +24,10 @@ feeds and articles, articles saved by URL from ``*.invalid``) and creates:
   labels "Work" and "Later", a saved search "Kestrel", an API token, AI switched on
   (a quality model with no key, so a queued summary is accepted and never runs);
 - bob: one feed with one article of his own (the account-switch checks);
-- carol: one feed and one article (the account-deletion check).
+- carol: one feed and one article (the account-deletion check);
+- motion: one feed of 200 articles without images (1 to 200 hours old), articles 2, 5
+  and 9 read, 3 and 6 saved, and 13 and 14 one story, listed read and unread alike
+  (the stage-2 motion specs).
 
 The baseline rows go straight into the database. The article images are
 written into the offline media disk cache (``OFFLINE_MEDIA_CACHE_DIR``, keyed by
@@ -143,19 +146,24 @@ async def make_feed(db: AsyncSession, user: User, slug: str, title: str,
     return feed
 
 
-async def make_article(db: AsyncSession, feed: Feed, slug: str, title: str, age_h: int,
-                       image: str | None = None, body: str = "") -> Article:
+def build_article(feed: Feed, slug: str, title: str, age_h: int,
+                  image: str | None = None, body: str = "") -> Article:
     img = f'<p><img src="{image}" alt="{title} image" data-e2e-img="{slug}"></p>' if image else ""
     filler = ("<p>This paragraph is long enough to count as real article text for the "
               "reading pane, the snippet, the local index and an on-demand AI summary.</p>")
     content = f"<p>{title}. {body}</p>" + filler * 6 + img
     when = NOW - timedelta(hours=age_h)
-    article = Article(
+    return Article(
         feed_id=feed.id, guid=f"e2e-{slug}", guid_hash=hashlib.sha256(slug.encode()).hexdigest(),
         url=f"https://{slug}.e2e.invalid/post", title=title, content=content,
         content_source="feed", readable_status="skipped", published_at=when, fetched_at=when,
         image_url=image, word_count=40, estimated_read_min=1,
     )
+
+
+async def make_article(db: AsyncSession, feed: Feed, slug: str, title: str, age_h: int,
+                       image: str | None = None, body: str = "") -> Article:
+    article = build_article(feed, slug, title, age_h, image, body)
     db.add(article)
     await db.flush()
     return article
@@ -223,6 +231,23 @@ async def seed(out: Path) -> None:
         carol = await make_user(db, "carol")
         f_carol = await make_feed(db, carol, "carol", "Carol's Chronicle", None)
         c1 = await make_article(db, f_carol, "c1", "Carol's only article", 2)
+
+        motion = await make_user(db, "motion")
+        # "adaptive" would list the unread only; the motion specs need read rows too.
+        await db.execute(update(UserSettings).where(UserSettings.user_id == motion.id)
+                         .values(unread_filter="show_all"))
+        f_motion = await make_feed(db, motion, "motion", "Motion Monitor", None)
+        # m[n] is article number n, n hours old. One flush: seed() runs before every test.
+        m = {n: build_article(f_motion, f"m{n}", f"Motion article {n:03d}", n) for n in range(1, 201)}
+        db.add_all(m.values())
+        await db.flush()
+        m_read, m_saved = [m[2], m[5], m[9]], [m[3], m[6]]
+        for art in m_read:
+            await state(db, motion, art, is_read=True)
+        for hours, art in enumerate(m_saved, start=1):
+            await state(db, motion, art, saved_at=NOW - timedelta(hours=hours))
+        # A story is the articles that share the id of its oldest one.
+        m[13].story_id = m[14].story_id = m[14].id
         await db.commit()
 
         data = {
@@ -235,6 +260,12 @@ async def seed(out: Path) -> None:
             "labels": {"work": work.id, "later": later.id},
             "savedSearch": search.id,
             "articles": {k: {"id": v.id, "title": v.title, "image": v.image_url} for k, v in a.items()},
+            "motion": {
+                "email": motion.email,
+                "articles": {"first": m[1].id, "second": m[2].id,
+                             "saved": [v.id for v in m_saved], "read": [v.id for v in m_read]},
+                "story": {"id": m[14].id, "articles": [m[13].id, m[14].id]},
+            },
         }
     await engine.dispose()
     out.write_text(json.dumps(data, indent=2))

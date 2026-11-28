@@ -222,6 +222,10 @@ test('motion css: the particle layer is fixed, ignores the pointer, sits at z 45
   });
 });
 
+test('motion css: the list heading count is inline-block, so that count-pop can scale it', () => {
+  assert.deepEqual(declsFor(motionRules(), '[data-view-unread-count]', (r) => r.media.length === 0), { display: 'inline-block' });
+});
+
 test('motion css: closing overlays stop catching the pointer at once and exit on tokens', () => {
   const src = read('styles', 'motion.css');
   const LIST = ":is(.dialog, .alert-dialog, .command-dialog, .drawer):not([open]), .drawer[data-closing], [data-popover][aria-hidden='true'], .toaster .toast[aria-hidden='true'] { pointer-events: none; }";

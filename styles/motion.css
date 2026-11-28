@@ -93,6 +93,10 @@
   opacity: 0;
 }
 
+/* The unread count in a list heading is a span inside a line of text, and `scale` does
+   nothing to an inline box: inline-block lets count-pop show. */
+[data-view-unread-count] { display: inline-block; }
+
 /* A closing overlay stops catching the pointer at once: a click where a closing menu,
    dialog or toast still fades lands on what is below. */
 :is(.dialog, .alert-dialog, .command-dialog, .drawer):not([open]), .drawer[data-closing], [data-popover][aria-hidden='true'], .toaster .toast[aria-hidden='true'] { pointer-events: none; }

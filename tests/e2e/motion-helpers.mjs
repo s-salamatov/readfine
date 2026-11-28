@@ -1,0 +1,119 @@
+// Helpers shared by the motion specs (motion.spec.mjs and the stage-2 ones): the
+// in-page instrumentation, RFMotion's trace and idle(), what an animation could leave
+// behind on an element, and where to press it.
+
+// ---- in-page instrumentation (runs before the page's own scripts) -------------------
+
+export function instrument() {
+  const ATTR = 'data-rf-motion-trace';
+  const mark = () => { if (document.documentElement) document.documentElement.setAttribute(ATTR, ''); };
+  mark();
+  new MutationObserver(mark).observe(document, { childList: true });
+  document.addEventListener('DOMContentLoaded', mark);
+
+  const label = (el) => (el && el.nodeType === 1
+    ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${el.classList.contains('article-row') ? '.article-row' : ''}${el.matches?.('form') ? '[form]' : ''}`
+    : String(el));
+  window.__label = label;
+
+  // Script animations (anime.waapi -> Element.animate) present right after a press:
+  // the window's bubbling listener runs after motion.js's capture listener on document.
+  const scriptAnimations = () => document.getAnimations()
+    .filter((a) => a.constructor.name === 'Animation' && !a.effect?.pseudoElement)
+    .map((a) => ({
+      target: label(a.effect?.target),
+      scale: a.effect.getKeyframes().map((k) => k.scale),
+      props: [...new Set(a.effect.getKeyframes().flatMap((k) => Object.keys(k)
+        .filter((p) => !['offset', 'computedOffset', 'easing', 'composite'].includes(p))))],
+      duration: a.effect.getComputedTiming().duration,
+      endTime: a.effect.getComputedTiming().endTime,
+    }));
+  window.__presses = [];
+  const onPress = (e) => window.__presses.push({ type: e.type, key: e.key, target: label(e.target), t: performance.now(), animations: scriptAnimations() });
+  window.addEventListener('pointerdown', onPress);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') onPress(e); });
+
+  // Cross-document View Transitions: one record per pagereveal of this document.
+  window.__vt = [];
+  const vtAnimations = () => document.getAnimations()
+    .filter((a) => String(a.effect?.pseudoElement || '').startsWith('::view-transition'))
+    .map((a) => ({ pseudo: a.effect.pseudoElement, duration: a.effect.getComputedTiming().duration, endTime: a.effect.getComputedTiming().endTime }));
+  window.__vtAnimations = vtAnimations;
+  window.addEventListener('pagereveal', async (e) => {
+    const vt = e.viewTransition || null;
+    const rec = { vt: !!vt, t: performance.now(), anims: [], after: null, done: false };
+    window.__vt.push(rec);
+    if (!vt) { rec.done = true; return; }
+    try {
+      await vt.ready;
+      rec.anims = vtAnimations();
+      // A paused first frame, for the overlay observation (motion e2e case 5).
+      if (sessionStorage.getItem('rf-e2e-pause-vt') === '1') {
+        sessionStorage.removeItem('rf-e2e-pause-vt');
+        const list = document.getAnimations().filter((a) => String(a.effect?.pseudoElement || '').startsWith('::view-transition'));
+        list.forEach((a) => { a.pause(); a.currentTime = 0; });
+        rec.paused = true;
+        await new Promise((resolve) => { window.__resumeVt = () => { list.forEach((a) => a.play()); resolve(); }; });
+      }
+      await vt.finished;
+    } catch (err) {
+      rec.error = String(err);
+    }
+    rec.after = vtAnimations().length;
+    rec.done = true;
+  });
+}
+
+// ---- helpers -------------------------------------------------------------------------
+
+export const traceNames = (page) => page.evaluate(() => window.RFMotion.trace.map((r) => `${r.name} ${window.__label(r.target)}`));
+export const clearTrace = (page) => page.evaluate(() => { window.RFMotion.trace.length = 0; window.__presses.length = 0; });
+export const idle = (page) => page.evaluate(() => window.RFMotion.idle());
+
+// The inline values a press could leave behind: every inline longhand (Chrome may
+// re-serialise style text after revert(), design point 6) and the four motion ones.
+export async function inlineState(locator) {
+  return locator.evaluate((el) => {
+    const longhands = {};
+    for (let i = 0; i < el.style.length; i++) longhands[el.style[i]] = el.style.getPropertyValue(el.style[i]);
+    return {
+      longhands,
+      scale: el.style.scale, translate: el.style.translate, opacity: el.style.opacity, transform: el.style.transform,
+      computed: { scale: getComputedStyle(el).scale, opacity: getComputedStyle(el).opacity },
+    };
+  });
+}
+
+export async function center(locator) {
+  const b = await locator.boundingBox();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
+// A point on an element's own surface (a row, a form), off its links, buttons and
+// fields, so a press there is the element's own.
+export async function rowSpot(locator) {
+  await locator.scrollIntoViewIfNeeded();
+  return locator.evaluate((row) => {
+    const r = row.getBoundingClientRect();
+    for (const fy of [0.5, 0.6, 0.7, 0.8, 0.9, 0.4, 0.3, 0.2, 0.1]) {
+      for (let fx = 0.95; fx > 0.05; fx -= 0.05) {
+        const x = r.left + r.width * fx;
+        const y = r.top + r.height * fy;
+        const hit = document.elementFromPoint(x, y);
+        if (hit && row.contains(hit) && !hit.closest('a, button, [role=button], [role=switch], label, input, select, textarea')) return { x, y };
+      }
+    }
+    throw new Error(`no bare spot on ${row.id}`);
+  });
+}
+
+// Transitions still running on the element once RFMotion is idle, by property and
+// keyframes (an identity scale/translate transition after revert() is a no-op).
+export const leftovers = (target) => target.evaluate((el) => el.getAnimations()
+  .filter((a) => a.playState === 'running')
+  .map((a) => {
+    const prop = a.transitionProperty || a.animationName || '';
+    const values = a.effect.getKeyframes().map((k) => k[prop]);
+    const rest = (v) => (/^(none|1( 1)*|0px( 0px)*)$/.test(String(v).trim()) ? 'rest' : v);
+    return { kind: a.constructor.name, prop, identity: values.length > 0 && values.every((v) => rest(v) === rest(values[0])), values };
+  }));

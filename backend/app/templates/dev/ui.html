@@ -413,6 +413,27 @@
         </div>
       {% endfor %}
     </div>
+    <p class="text-xs text-muted-foreground">Opt-in hooks. Click a chip to hide it: data-motion-flip slides the rest. Add one changes a data-motion-count number and appends a row to both lists; inside data-motion-skip the row appears without an entrance. Replay brings the chips back.</p>
+    <div data-motion-flip class="flex flex-wrap gap-2">
+      {% for n in [1, 2, 3, 4] %}
+        {{ button(label="Chip " ~ n, variant="outline", size="sm", attrs={"data-ui-demo-remove": true}) }}
+      {% endfor %}
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-sm">
+      {{ button(label="Add one", variant="outline", size="sm", attrs={"data-ui-demo-add": true}) }}
+      {{ badge("1", attrs={"data-motion-count": true}) }}
+    </div>
+    <div class="grid gap-4 sm:grid-cols-3 text-sm">
+      <ul data-ui-demo-list="entrance" data-motion="fade-up-short" class="grid gap-2">
+        <li class="rounded-md border border-border px-3 py-2">with entrance</li>
+      </ul>
+      <div data-motion-skip>
+        {#- data-motion-done from the start: RFMotion.enter() does not look at data-motion-skip. #}
+        <ul data-ui-demo-list="skip" data-motion="fade-up-short" data-motion-done class="grid gap-2">
+          <li class="rounded-md border border-border px-3 py-2">data-motion-skip</li>
+        </ul>
+      </div>
+    </div>
   </section>
 </main>
 </div>
@@ -450,9 +471,28 @@ document.addEventListener('click', function (event) {
     if (target && window.RFMotion && typeof RFMotion.play === 'function') RFMotion.play(name, target, demo[name]);
     return;
   }
+  var chip = t.closest('#ui-motion [data-ui-demo-remove]');
+  if (chip) {
+    chip.hidden = true;
+    return;
+  }
+  if (t.closest('[data-ui-demo-add]')) {
+    var count = document.querySelector('#ui-motion [data-motion-count]');
+    count.textContent = String(Number(count.textContent) + 1);
+    document.querySelectorAll('#ui-motion [data-ui-demo-list]').forEach(function (list) {
+      var row = list.firstElementChild.cloneNode(false);
+      row.removeAttribute('data-motion-done');
+      row.textContent = 'row ' + count.textContent;
+      list.appendChild(row);
+    });
+    return;
+  }
   if (t.closest('[data-ui-demo-replay]') && window.RFMotion) {
     var section = document.getElementById('ui-motion');
-    section.querySelectorAll('[data-motion-done]').forEach(function (el) { el.removeAttribute('data-motion-done'); });
+    section.querySelectorAll('[data-ui-demo-remove]').forEach(function (el) { el.hidden = false; });
+    section.querySelectorAll('[data-motion-done]').forEach(function (el) {
+      if (!el.closest('[data-motion-skip]')) el.removeAttribute('data-motion-done');
+    });
     RFMotion.enter(section);
   }
 });</script>
