@@ -284,6 +284,29 @@ test('sources: sheet lifecycle survives boosted swaps', async () => {
   } finally { dom.window.close(); }
 });
 
+test('sources: a late close event of the previous opening leaves the reopened sheet loading', async () => {
+  const { dom, w, d, requests, event, reply, click } = setup();
+  try {
+    const opener = d.getElementById('add'), sheet = d.getElementById('rf-source-sheet');
+    opener.focus(); click(opener); await flush();
+    reply(requests[0], form);
+    // A native close queues its event: reopen before it is delivered.
+    sheet.close = () => sheet.removeAttribute('open');
+    sheet.close();
+    click(opener); await flush();
+    assert.equal(sheet.open, true);
+    assert.equal(requests.length, 2);
+    sheet.dispatchEvent(new w.Event('close'));
+    await flush();
+    assert.equal(d.getElementById('rf-source-sheet-body').textContent, 'Loading…');
+    reply(requests[1], form);
+    assert.ok(d.querySelector('#rf-source-sheet-body #feed-subscribe-form'), 'the reopened sheet takes its reply');
+    // The real close still releases the inputs.
+    sheet.close(); sheet.dispatchEvent(new w.Event('close'));
+    assert.equal(d.getElementById('rf-source-sheet-body').childNodes.length, 0);
+  } finally { dom.window.close(); }
+});
+
 test('sources: discovery ignores stale results and surfaces transport failures', async () => {
   // Breaks: eager request, un-cancelled timer, stale response/title, candidate re-fetch,
   // silent network/rate/login failure or credential persistence.

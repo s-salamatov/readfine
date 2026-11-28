@@ -1369,13 +1369,18 @@
   });
 
   // <details>: toggle does not bubble, and dialogs and popovers fire it too. Not before
-  // the observer watches. One open from the start also fires toggle, possibly later than
-  // that: its first one, while still open, plays nothing. Closing is instant.
-  var painted = new WeakSet(); // <details> open when the watching started
+  // the observer watches. One that is open from the start, or inserted open, also fires
+  // toggle, possibly later than the observer's batch: its first one, while still open,
+  // plays nothing. Closing is instant.
+  var painted = new WeakSet(); // <details> that arrived open
 
-  onStart(function () {
-    Array.prototype.forEach.call(document.querySelectorAll('details[open]'), function (el) { painted.add(el); });
-  });
+  function paintOpen(root) {
+    if (root.matches && root.matches('details[open]')) painted.add(root);
+    Array.prototype.forEach.call(root.querySelectorAll('details[open]'), function (el) { painted.add(el); });
+  }
+
+  onStart(function () { paintOpen(document); });
+  onMutations(function (records, added) { added.forEach(paintOpen); });
 
   document.addEventListener('toggle', function (e) {
     var el = e.target;

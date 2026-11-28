@@ -123,6 +123,27 @@ test('catchup: sheet save refreshes list and restores focus', async () => {
   } finally { dom.window.close(); }
 });
 
+test('catchup: a late close event of the previous opening keeps the reopened sheet request', async () => {
+  const { dom, w, d, requests, reply, click } = setup();
+  try {
+    const dialog = d.querySelector('#rf-briefing-sheet');
+    const open = () => click(d.querySelector('[data-action="open-briefing-modal"]'));
+    open(); reply(requests[0], sheet);
+    // A native close queues its event: reopen before it is delivered.
+    dialog.close = () => { dialog.open = false; };
+    dialog.close();
+    open(); assert.equal(requests.length, 2); assert.equal(dialog.open, true);
+    dialog.dispatchEvent(new w.Event('close'));
+    await Promise.resolve();
+    assert.ok(!requests[1].xhr.aborted, 'the new request is not cancelled');
+    reply(requests[1], sheet);
+    assert.ok(d.querySelector('#rf-briefing-sheet-body #briefing-form'), 'the reopened sheet takes its reply');
+    // The real close still cancels what is in flight.
+    open(); dialog.close(); dialog.dispatchEvent(new w.Event('close'));
+    assert.equal(requests[2].xhr.aborted, true);
+  } finally { dom.window.close(); }
+});
+
 test('catchup: estimates and jobs survive swaps without leaking requests', async () => {
   const { dom, w, d, requests, event, reply, tick, click, force } = setup();
   try {

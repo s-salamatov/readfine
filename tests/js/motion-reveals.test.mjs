@@ -166,6 +166,35 @@ test('motion reveals: details open, a revealed tab panel and the label picker an
   }
 });
 
+test('motion reveals: a <details> inserted open is painted as it is; only a later opening by the user or a script plays', async (tc) => {
+  const t = await load(tc, '<div id="swapped"></div><div id="host"></div>');
+  const inner = (id, open) => '<form><details id="' + id + '"' + (open ? ' open' : '') + '><summary>S</summary><p id="'
+    + id + '-p">x</p></details></form>';
+  const det = (id) => t.$(id);
+
+  await t.ajax('#swapped', inner('in', true));
+  assert.equal(det('in').open, true);
+  assert.deepEqual(t.played(), [], 'nested in a swap');
+  // Inserted by a module, the <details> itself being the added node.
+  t.$('host').innerHTML = '<details id="own" open><summary>S</summary><p id="own-p">x</p></details>';
+  await wait();
+  assert.deepEqual(t.played(), [], 'inserted by a script');
+
+  for (const id of ['in', 'own']) {
+    det(id).open = false;
+    await wait();
+    det(id).open = true;
+    await wait();
+    assert.deepEqual(t.played(), ['fade-up-short ' + id + '-p'], 'opened again: ' + id);
+  }
+
+  await t.ajax('#swapped', inner('shut', false));
+  assert.deepEqual(t.played(), []);
+  det('shut').open = true;
+  await wait();
+  assert.deepEqual(t.played(), ['fade-up-short shut-p'], 'inserted closed, then opened');
+});
+
 const pendingRow = (id) => '<li id="' + id + '" data-rf-delete-key="label:' + id.slice(1) + '">' + id
   + '<button id="del-' + id + '" data-rf-delete="label:' + id.slice(1) + '" data-rf-delete-label="' + id + '">x</button></li>';
 const sidebarRow = (id, classes, buttons) => '<div class="' + classes + '" id="' + id + '">'

@@ -87,6 +87,8 @@
     if (watchedSheets.has(sheet)) return;
     watchedSheets.add(sheet);
     sheet.addEventListener('close', function () {
+      // The event is queued: with the sheet open again it is the previous opening's.
+      if (sheet.open) return;
       opening++;
       cancelDiscovery();
       var opener = originalOpener;
