@@ -10,6 +10,7 @@ import {
   deviceStorage, apiArticle, aiJobs, appliedOps, userExists, coldLaunch, seedOfflineDevice,
 } from './helpers.mjs';
 import { APP_ORIGIN, WORK } from './env.mjs';
+import { instrument } from './motion-helpers.mjs';
 
 // ---- page helpers --------------------------------------------------------------------
 
@@ -766,7 +767,8 @@ async function expectWiped(page) {
   expect(store.caches.filter((c) => /^readfine-(media|pages|shell)-/.test(c)), 'no offline content cache left').toEqual([]);
 }
 
-// Makes the outbox POST (/sync/v1/ops) fail with a 503 until undone; returns the undo.
+// Makes the outbox POST (/sync/v1/ops) fail with a 503 until undone. Returns the undo
+// and refused(), how many POSTs got the 503 so far.
 // Chrome: page.route. WebKit: Playwright's request interception (page.route and
 // context.route alike) never sees a request from a page that a service worker
 // controls, even one the worker leaves to the network (checked: the routed handler
@@ -774,32 +776,46 @@ async function expectWiped(page) {
 // sync client binds per run (offline/sync.js client()), answers the 503 instead.
 async function failSyncOps(page, browserName) {
   if (browserName !== 'webkit') {
-    const handler = (route) => route.fulfill({ status: 503, body: 'down for the test' });
+    let count = 0;
+    const handler = (route) => { count++; return route.fulfill({ status: 503, body: 'down for the test' }); };
     await page.route('**/sync/v1/ops', handler);
-    return () => page.unroute('**/sync/v1/ops', handler);
+    return { restore: () => page.unroute('**/sync/v1/ops', handler), refused: () => count };
   }
   await page.evaluate(() => {
     const real = window.fetch;
     window.__rfE2eRealFetch = real;
-    window.fetch = (input, init) => (new URL(typeof input === 'string' ? input : input.url, location.href).pathname === '/sync/v1/ops'
-      ? Promise.resolve(new Response('down for the test', { status: 503 }))
-      : real.call(window, input, init));
+    window.__rfE2eRefused = 0;
+    window.fetch = (input, init) => {
+      if (new URL(typeof input === 'string' ? input : input.url, location.href).pathname !== '/sync/v1/ops') {
+        return real.call(window, input, init);
+      }
+      window.__rfE2eRefused++;
+      return Promise.resolve(new Response('down for the test', { status: 503 }));
+    };
   });
-  return () => page.evaluate(() => { window.fetch = window.__rfE2eRealFetch; delete window.__rfE2eRealFetch; });
+  return {
+    restore: () => page.evaluate(() => { window.fetch = window.__rfE2eRealFetch; delete window.__rfE2eRealFetch; }),
+    refused: () => page.evaluate(() => window.__rfE2eRefused),
+  };
 }
 
 // One action queued offline that the next sync cannot deliver (its POST gets a 503),
 // so it is still unsent when the reader logs out online. The article is opened online,
 // so its mark-as-read on open is synced already and the star is the one pending action.
+// Returns once the refused sync run is over (it goes on pulling after the 503): a
+// "Sync and log out" during that run would join it and send nothing.
 async function unsentStar(page, context, browserName, articleId) {
   await openList(page, '');
   expect(await openArticle(page, articleId)).toBeNull();
   await context.setOffline(true);
   expect((await menuAction(page, articleId, '[data-header-star]', `/htmx/articles/${articleId}/star`)).offline).toBe('1');
-  const restore = await failSyncOps(page, browserName);
+  const ops = await failSyncOps(page, browserName);
   await context.setOffline(false);
+  // The status line can say "1 pending" before the reconnect's sync has even started.
+  await expect.poll(ops.refused, { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.evaluate(() => window.RFOffline.page.current().idle());
   await expect(statusLine(page)).toContainText(/Sync failed|Ready for offline · .* · 1 pending/, { timeout: 30_000 });
-  return restore;
+  return ops.restore;
 }
 
 test.describe.serial('logout and accounts', () => {
@@ -895,23 +911,34 @@ test.describe.serial('logout and accounts', () => {
     // opening the app ends it before showing anything.
     await context.setOffline(false);
     expect((await context.request.get('/app', { maxRedirects: 0 })).status()).toBe(200);
-    // What /app looked like while the replay ran: recorded by the page itself once its
-    // scripts have run (the server rendered the app for the still-valid session).
+    // What the server-rendered app (the session is still valid) looked like while the
+    // replay ran, recorded by the page itself: once parsed, before any deferred script
+    // (logout-guard.js alone has hidden it), at DOMContentLoaded, after them, and again
+    // when it is left. DOMContentLoaded may never fire: page.js posts the logout before
+    // it and may leave for /login first (and WebKit then fires no pagehide either), so
+    // only the readyState sample is certain. The worker's launch page, also at /app and
+    // first in line, has no signed-in reader and is not sampled.
     await page.addInitScript(() => {
       if (location.pathname !== '/app') return;
-      document.addEventListener('DOMContentLoaded', () => {
-        const html = document.documentElement;
-        sessionStorage.setItem('rf-e2e-replay', JSON.stringify({
-          rfHide: html.classList.contains('rf-hide'),
+      const sample = () => {
+        if (!document.body?.hasAttribute('data-rf-user')) return;
+        const seen = JSON.parse(sessionStorage.getItem('rf-e2e-replay') || '[]');
+        seen.push({
+          rfHide: document.documentElement.classList.contains('rf-hide'),
           bodyVisibility: getComputedStyle(document.body).visibility,
           appRendered: !!document.querySelector('#article-list'),
-        }));
-      });
+        });
+        sessionStorage.setItem('rf-e2e-replay', JSON.stringify(seen));
+      };
+      document.addEventListener('readystatechange', sample);
+      document.addEventListener('DOMContentLoaded', sample);
+      window.addEventListener('beforeunload', sample);
     });
     await page.goto('/app');
     await expect(page).toHaveURL(/\/login/, { timeout: 30_000 });
-    const seen = JSON.parse(await page.evaluate(() => sessionStorage.getItem('rf-e2e-replay')));
-    expect(seen).toEqual({ rfHide: true, bodyVisibility: 'hidden', appRendered: true });
+    const seen = JSON.parse(await page.evaluate(() => sessionStorage.getItem('rf-e2e-replay') || '[]'));
+    expect(seen.length, 'the app document was sampled').toBeGreaterThan(0);
+    for (const at of seen) expect(at).toEqual({ rfHide: true, bodyVisibility: 'hidden', appRendered: true });
     expect([302, 303]).toContain((await context.request.get('/app', { maxRedirects: 0 })).status());
     await expectWiped(page);
   });
@@ -928,5 +955,65 @@ test.describe.serial('logout and accounts', () => {
     await expect(page).toHaveURL(/\/login\?deleted=1/, { timeout: 30_000 });
     await expectWiped(page);
     expect(userExists(s.carol.email)).toBe(false);
+  });
+});
+
+// Motion s2 (design e2e 6): the lists the worker draws cascade like the server's, under
+// the page's CSP, and the offline shell carries the motion layer's second file.
+test.describe.serial('motion offline', () => {
+  let s;
+  let profileDir;
+
+  test.beforeAll(() => { s = seed(); });
+  test.afterAll(async () => {
+    if (profileDir) await fs.rm(profileDir, { recursive: true, force: true });
+  });
+
+  test('offline: a list from the worker cascades', async ({ playwright }, testInfo) => {
+    test.setTimeout(180_000);
+    profileDir = await fs.mkdtemp(path.join(WORK, `cold-${testInfo.project.name}-`));
+    await seedOfflineDevice(playwright, testInfo, s, profileDir);
+    const { context, page } = await coldLaunch(playwright, testInfo, profileDir, { offline: true });
+    try {
+      await page.addInitScript(instrument);
+      await page.addInitScript(() => {
+        window.__csp = [];
+        document.addEventListener('securitypolicyviolation', (e) => {
+          window.__csp.push(`${e.violatedDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`);
+        });
+      });
+      const lists = [];
+      page.on('response', (r) => {
+        if (new URL(r.url()).pathname === '/htmx/articles') lists.push(r.headers()['x-readfine-offline'] || null);
+      });
+      expect((await page.goto('/app')).status()).toBe(200);
+      await expect(articleRows(page).first()).toBeVisible();
+      const cascades = () => page.evaluate(() => window.RFMotion.trace
+        .filter((r) => r.name === 'list-enter').map((r) => r.target.id));
+      await expect.poll(cascades, { message: 'the first list' }).toEqual(['article-list']);
+      await settled(page);
+
+      // A view switch, answered by the worker too.
+      await page.evaluate(() => { window.RFMotion.trace.length = 0; });
+      expect((await openList(page, 'saved_only=true')).offline).toBe('1');
+      await expect.poll(cascades, { message: 'a view switch' }).toEqual(['article-list']);
+      expect(lists.length).toBeGreaterThan(0);
+      expect(lists, 'every list came from the worker').toEqual(lists.map(() => '1'));
+
+      const scripts = await page.evaluate(async () => {
+        const out = [];
+        for (const name of await caches.keys()) {
+          for (const request of await (await caches.open(name)).keys()) {
+            const p = new URL(request.url).pathname;
+            if (/\/ui\/motion[^/]*\.js$/.test(p)) out.push(p);
+          }
+        }
+        return out.sort();
+      });
+      expect([...new Set(scripts)]).toEqual(['/static/js/ui/motion-presets.js', '/static/js/ui/motion.js']);
+      expect(await page.evaluate(() => window.__csp)).toEqual([]);
+    } finally {
+      await context.close();
+    }
   });
 });

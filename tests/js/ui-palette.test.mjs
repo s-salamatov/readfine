@@ -362,3 +362,27 @@ test('palette: focus returns to the opener on close', async () => {
   assert.equal(env.results.innerHTML, '');
   assert.deepEqual(env.errors, []);
 });
+
+// A browser queues the dialog's close event; it can arrive after the palette has been
+// opened again and typed into.
+test('palette: a late close event of the previous opening leaves the reopened palette alone', async () => {
+  const env = load();
+  // Closes without the event, which the test delivers itself.
+  env.dialog.close = function () { this.removeAttribute('open'); };
+  env.w.RFPalette.open();
+  env.dialog.close();
+  env.w.RFPalette.open();
+  type(env, 'kestrel');
+  env.dialog.dispatchEvent(new env.w.Event('close'));
+  assert.equal(env.d.activeElement, env.input, 'focus stays in the input');
+  await sleep(DEBOUNCE_WAIT);
+  assert.deepEqual(env.calls.map((c) => c.url), ['/htmx/palette?q=kestrel']);
+
+  // A real close still drops the search that is scheduled.
+  type(env, 'harbour');
+  env.dialog.close();
+  env.dialog.dispatchEvent(new env.w.Event('close'));
+  await sleep(DEBOUNCE_WAIT);
+  assert.equal(env.calls.length, 1);
+  assert.deepEqual(env.errors, []);
+});

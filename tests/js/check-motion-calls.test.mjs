@@ -8,6 +8,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const T = 'backend/app/templates';
 const JS = 'backend/app/static/js';
 const MOTION = `${JS}/ui/motion.js`;
+const PRESETS = `${JS}/ui/motion-presets.js`;
 
 const hits = (path, text) => motionCallHits([{ path, text }]);
 const rules = (path, text) => hits(path, text).map((h) => `${h.line} ${h.rule}`);
@@ -246,18 +247,19 @@ test('motion calls: the allow list holds its upper bounds', () => {
 });
 
 test('motion calls: transitional calls are bounded and data-rf-vt stays out of templates', () => {
-  const snap = "motion.animate(row, { x: [dx, 0] });";
-  assert.deepEqual(rules(`${JS}/ui/read.js`, snap), []);
-  assert.deepEqual(rules(`${JS}/ui/read.js`, `${snap}\n${snap}`), ['2 animate-call']);
+  // read.js lost its transitional allowance with its snap-back (s2): .animate( is a hit.
+  const snap = 'motion.animate(row, { x: [dx, 0] });';
+  assert.deepEqual(rules(`${JS}/ui/read.js`, snap), ['1 animate-call']);
+  assert.deepEqual(rules(`${JS}/ui/read.js`, 'motion?.animate?.(row, {});'), ['1 animate-call']);
   assert.deepEqual(rules(`${JS}/ui/read.js`, 'RFMotion.animate(row, {});'), ['1 rfmotion-animate']);
+  const play = "RFMotion.play('swipe-snap', row, { from: dx });";
+  assert.deepEqual(rules(`${JS}/ui/read.js`, `${play}\n${play}`), ['2 rfmotion-play'], 'one swipe-snap call');
+  // feeds-settings.js keeps its one until s4.
   const flash = 'window.RFMotion.animate(row, { duration: 1 });';
   assert.deepEqual(rules(`${JS}/feeds-settings.js`, flash), []);
   assert.deepEqual(rules(`${JS}/feeds-settings.js`, `${flash}\n${flash}`), ['2 rfmotion-animate']);
   assert.deepEqual(rules(`${JS}/feeds-settings.js`, 'row.animate([], 1);'), ['1 animate-call']);
   assert.deepEqual(rules(`${JS}/ui/sources.js`, flash), ['1 rfmotion-animate']);
-  const snapChained = 'motion?.animate?.(row, {});';
-  assert.deepEqual(rules(`${JS}/ui/read.js`, snapChained), []);
-  assert.deepEqual(rules(`${JS}/ui/read.js`, `${snapChained}\nrow\n  .animate ([]);`), ['3 animate-call']);
   for (const chained of ['window.RFMotion?.animate(row, {});', 'RFMotion.animate?.(row, {});', 'RFMotion ?. animate (row, {});']) {
     assert.deepEqual(rules(`${JS}/feeds-settings.js`, chained), [], chained);
     assert.deepEqual(rules(`${JS}/feeds-settings.js`, `${chained}\n${chained}`), ['2 rfmotion-animate'], chained);
@@ -265,4 +267,112 @@ test('motion calls: transitional calls are bounded and data-rf-vt stays out of t
   assert.deepEqual(rules(`${T}/base.html`, '<html lang="en">\n<body data-rf-vt>'), ['2 data-rf-vt']);
   assert.deepEqual(rules(`${T}/base.html`, '{# data-rf-vt is set by app.js #}\n<!-- data-rf-vt -->'), []);
   assert.deepEqual(rules(`${JS}/app.js`, "document.documentElement.setAttribute('data-rf-vt', '');"), []);
+});
+
+test('motion calls: motion-presets.js is a home for play and definePreset but may not call anime or waapi or break the engine rules', () => {
+  const allowed = [
+    'var layer = window.RFMotion && window.RFMotion._layer;',
+    'var motion = window.RFMotion;',
+    "motion.definePreset('flip', { keys: ['translate'], build: build });",
+    "RFMotion.play('flip', el, { dy: 1 });",
+    "window.RFMotion.play(name, el);",
+    "RFMotion.play(name, el);",
+    'RFMotion.enter(document);',
+    'RFMotion._layer.claim(\'motion-presets\');',
+    '// anime.waapi.animate(el, { persist: true }) lives in motion.js',
+  ].join('\n');
+  assert.deepEqual(rules(PRESETS, allowed), []);
+  const banned = [
+    'anime.spring({});', // 1
+    'var a = window.anime;', // 2
+    'a.waapi.convertEase(e);', // 3
+    'el.animate([], 1);', // 4
+    'var o = { persist: true };', // 5
+    'inst.commitStyles();', // 6
+    "var f = { x: [0, 1] };", // 7
+    'RFMotion.animate(el, {});', // 8
+    'RFMotion.transition(f, {});', // 9
+    'document.startViewTransition(f);', // 10
+    "_shellTransition('mobile-detail-open:on', f);", // 11
+    '// rf-motion:legacy-animate start', // 12
+    'var g = { translateX: 1 };', // 13: the fence is motion.js's alone
+    '// rf-motion:legacy-animate end', // 14
+  ].join('\n');
+  assert.deepEqual(rules(PRESETS, banned), [
+    '1 anime-call',
+    '2 window-anime',
+    '3 waapi-call',
+    '4 animate-call',
+    '5 persist',
+    '6 commit-styles',
+    '7 transform-key',
+    '8 rfmotion-animate',
+    '9 rfmotion-transition',
+    '10 view-transition',
+    '11 shell-transition-outside',
+    '13 transform-key',
+  ]);
+  assert.deepEqual(rules(PRESETS, 'a.waapi.animate(el, {});'), ['1 waapi-call', '1 animate-call']);
+});
+
+test('motion calls: aliasing RFMotion outside the homes is reported, reading its members is not', () => {
+  const x = `${JS}/x.js`;
+  const aliases = [
+    'var m = window.RFMotion;', // 1
+    'm = RFMotion', // 2
+    'const {play} = window.RFMotion', // 3
+    'let n = RFMotion || other;', // 4
+    'var o = window?.RFMotion ?? {};', // 5
+    'q ||= window', // 6
+    '  .RFMotion;',
+    'function f(motion = window.RFMotion) {}', // 8
+    'var a = 1, b = globalThis.RFMotion, c;', // 9
+  ].join('\n');
+  assert.deepEqual(rules(x, aliases), [1, 2, 3, 4, 5, 6, 8, 9].map((n) => `${n} rfmotion-alias`));
+  assert.deepEqual(rules(`${T}/page.html`, '<script>var m = window.RFMotion;</script>'), ['1 rfmotion-alias']);
+  const reads = [
+    'if (a === window.RFMotion || b !== RFMotion) {}',
+    'if (a == window.RFMotion || b != RFMotion) {}',
+    'window.RFMotion = api;',
+    'var t = window.RFMotion.tokens.med;',
+    'var r = window.RFMotion?.reduced();',
+    "var ok = typeof window.RFMotion.play === 'function';",
+    'var y = window.RFMotion && RFMotion.reduced();',
+    'var z = RFMotion ? 1 : 2;',
+    'var k = RFMotion === other;',
+    'var f = () => RFMotion.tokens;',
+    'var v = window.RFMotionTrace;',
+    "if (page || (window.RFMotion && window.RFMotion.reduced())) { d.textContent = 'Waiting'; }",
+  ].join('\n');
+  assert.deepEqual(rules(x, reads), []);
+  for (const home of [MOTION, PRESETS]) assert.deepEqual(rules(home, 'var m = window.RFMotion;'), [], home);
+});
+
+test('motion calls: _layer outside the homes is reported', () => {
+  const text = [
+    "window.RFMotion._layer.claim('x');", // 1
+    'RFMotion?._layer;', // 2
+    'RFMotion', // 3
+    '  ._layer.vtSwap(t);',
+    'var own = this._layer; RFMotion._layers;', // 5 ok
+  ].join('\n');
+  for (const path of [`${JS}/x.js`, `${JS}/app.js`, `${JS}/ui/read.js`]) {
+    assert.deepEqual(rules(path, text), [1, 2, 3].map((n) => `${n} rfmotion-layer`), path);
+  }
+  assert.deepEqual(rules(`${T}/dev/ui.html`, '<script>RFMotion._layer;</script>'), ['1 rfmotion-layer']);
+  for (const home of [MOTION, PRESETS]) assert.deepEqual(rules(home, text), [], home);
+});
+
+test('motion calls: window._shellTransition counts in app.js and the helper anywhere else is reported', () => {
+  const app = `${JS}/app.js`;
+  const definition = 'function _shellTransition(key, fn) {\n  fn();\n}';
+  const call = "_shellTransition('mobile-detail-open:on', f);";
+  assert.deepEqual(rules(app, [definition, ...Array(5).fill(call), `window.${call}`].join('\n')), []);
+  assert.deepEqual(rules(app, [definition, ...Array(6).fill(call), `window.${call}`].join('\n')), ['10 shell-transition-count']);
+  assert.deepEqual(rules(app, "window._shellTransition?.('foo:on', f);"), ['1 shell-transition-key']);
+  for (const path of [`${JS}/ui/shell.js`, `${JS}/ui/read.js`, MOTION, PRESETS]) {
+    assert.deepEqual(rules(path, `${call}\nwindow.${call}`), ['1 shell-transition-outside', '2 shell-transition-outside'], path);
+  }
+  assert.deepEqual(rules(`${T}/page.html`, `<script>${call}</script>`), ['1 shell-transition-outside']);
+  assert.deepEqual(rules(`${JS}/x.js`, `// ${call}\nmy_shellTransition(a);`), []);
 });

@@ -321,6 +321,8 @@ async function open(browser, { storageState, viewport, scheme, theme = 'neutral'
 // Transition running) where the tree has it; the base 8281192 has none.
 async function motionIdle(page) {
   await page.evaluate(() => (window.RFMotion && typeof window.RFMotion.idle === 'function' ? window.RFMotion.idle() : null));
+  // At rest the motion layer leaves nothing on screen: no particle layer, or an empty one.
+  expect(await page.locator('#rf-motion-layer > *').count(), `${SIDE} #rf-motion-layer at rest`).toBe(0);
 }
 
 // One pixel screenshot in a fresh context, optional hover steps.

@@ -248,9 +248,10 @@
   });
 
   // close does not bubble: caught in the capture phase, so a re-rendered dialog is
-  // covered too.
+  // covered too. The event is queued: one that arrives with the dialog open again belongs
+  // to the previous opening and must not drop what has been typed since.
   document.addEventListener('close', function (event) {
-    if (event.target && event.target.id === ID) onClose();
+    if (event.target && event.target.id === ID && !event.target.open) onClose();
   }, true);
 
   window.RFPalette = { open: open, isOpen: isOpen, goTo: goTo };

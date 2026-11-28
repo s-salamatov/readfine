@@ -31,6 +31,7 @@ UI_SCRIPTS = [
     "vendor/basecoat/tabs.min.js",
     "vendor/basecoat/toast.min.js",
     "ui/motion.js",
+    "ui/motion-presets.js",
     "ui/dialog.js",
 ]
 
@@ -90,7 +91,11 @@ def test_gallery_replays_each_stage_preset(monkeypatch):
     html = _client(monkeypatch, debug=True).get("/dev/ui").text
     # Up to </main>: the card demo inside the section has a <section> of its own.
     section = re.search(r'<section id="ui-motion".*?</main>', html, re.S).group(0)
-    for name in ("press", "press-soft", "fade-up", "fade-up-short", "pop", "list-enter"):
+    for name in (
+        "press", "press-soft", "fade-up", "fade-up-short", "pop", "list-enter",
+        "flash", "flip", "star-on", "star-off", "revert", "read-dot", "count-pop",
+        "swipe-snap", "swipe-commit", "busy-in",
+    ):
         assert re.search(r'<button[^>]*data-ui-demo-play="' + name + '"', section), name
         assert section.count(f'data-ui-demo-target="{name}"') == 1, name
     assert re.search(r'<button[^>]*data-ui-demo-target="press"', section)
@@ -100,6 +105,13 @@ def test_gallery_replays_each_stage_preset(monkeypatch):
     script = next(s for s in scripts if "RFMotion.enter(document)" in s)
     assert "RFMotion.play(" in script
     assert "RFMotion.animate(" not in script and "anime." not in script
+
+
+def test_base_loads_motion_presets_after_motion(client):
+    html = client.get("/login").text
+    tags = re.findall(r'<script src="/static/js/(ui/[^"?]+)\?v=[^"]+" defer></script>', html)
+    at = tags.index("ui/motion.js")
+    assert tags[at : at + 3] == ["ui/motion.js", "ui/motion-presets.js", "ui/dialog.js"], tags
 
 
 def test_list_radio_drops_the_native_look():

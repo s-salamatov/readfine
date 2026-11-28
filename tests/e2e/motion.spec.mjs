@@ -9,6 +9,10 @@
 import { test, expect } from '@playwright/test';
 import { seed, login } from './helpers.mjs';
 import { requireE2eDatabaseUrl } from './db-guard.mjs';
+import {
+  instrument, traceNames, clearTrace, idle, inlineState, leftovers, center, rowSpot,
+  recorder, recorded, clearRecorded, presets, settled, touchDrag,
+} from './motion-helpers.mjs';
 requireE2eDatabaseUrl(); // Reject an unsafe DSN at collection, before seeding.
 
 let s;
@@ -17,73 +21,8 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(instrument);
 });
 
-// ---- in-page instrumentation (runs before the page's own scripts) -------------------
-
-function instrument() {
-  const ATTR = 'data-rf-motion-trace';
-  const mark = () => { if (document.documentElement) document.documentElement.setAttribute(ATTR, ''); };
-  mark();
-  new MutationObserver(mark).observe(document, { childList: true });
-  document.addEventListener('DOMContentLoaded', mark);
-
-  const label = (el) => (el && el.nodeType === 1
-    ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${el.classList.contains('article-row') ? '.article-row' : ''}${el.matches?.('form') ? '[form]' : ''}`
-    : String(el));
-  window.__label = label;
-
-  // Script animations (anime.waapi -> Element.animate) present right after a press:
-  // the window's bubbling listener runs after motion.js's capture listener on document.
-  const scriptAnimations = () => document.getAnimations()
-    .filter((a) => a.constructor.name === 'Animation' && !a.effect?.pseudoElement)
-    .map((a) => ({
-      target: label(a.effect?.target),
-      scale: a.effect.getKeyframes().map((k) => k.scale),
-      props: [...new Set(a.effect.getKeyframes().flatMap((k) => Object.keys(k)
-        .filter((p) => !['offset', 'computedOffset', 'easing', 'composite'].includes(p))))],
-      duration: a.effect.getComputedTiming().duration,
-      endTime: a.effect.getComputedTiming().endTime,
-    }));
-  window.__presses = [];
-  const onPress = (e) => window.__presses.push({ type: e.type, key: e.key, target: label(e.target), t: performance.now(), animations: scriptAnimations() });
-  window.addEventListener('pointerdown', onPress);
-  window.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') onPress(e); });
-
-  // Cross-document View Transitions: one record per pagereveal of this document.
-  window.__vt = [];
-  const vtAnimations = () => document.getAnimations()
-    .filter((a) => String(a.effect?.pseudoElement || '').startsWith('::view-transition'))
-    .map((a) => ({ pseudo: a.effect.pseudoElement, duration: a.effect.getComputedTiming().duration, endTime: a.effect.getComputedTiming().endTime }));
-  window.__vtAnimations = vtAnimations;
-  window.addEventListener('pagereveal', async (e) => {
-    const vt = e.viewTransition || null;
-    const rec = { vt: !!vt, t: performance.now(), anims: [], after: null, done: false };
-    window.__vt.push(rec);
-    if (!vt) { rec.done = true; return; }
-    try {
-      await vt.ready;
-      rec.anims = vtAnimations();
-      // A paused first frame, for the overlay observation (motion e2e case 5).
-      if (sessionStorage.getItem('rf-e2e-pause-vt') === '1') {
-        sessionStorage.removeItem('rf-e2e-pause-vt');
-        const list = document.getAnimations().filter((a) => String(a.effect?.pseudoElement || '').startsWith('::view-transition'));
-        list.forEach((a) => { a.pause(); a.currentTime = 0; });
-        rec.paused = true;
-        await new Promise((resolve) => { window.__resumeVt = () => { list.forEach((a) => a.play()); resolve(); }; });
-      }
-      await vt.finished;
-    } catch (err) {
-      rec.error = String(err);
-    }
-    rec.after = vtAnimations().length;
-    rec.done = true;
-  });
-}
-
 // ---- helpers -------------------------------------------------------------------------
 
-const traceNames = (page) => page.evaluate(() => window.RFMotion.trace.map((r) => `${r.name} ${window.__label(r.target)}`));
-const clearTrace = (page) => page.evaluate(() => { window.RFMotion.trace.length = 0; window.__presses.length = 0; });
-const idle = (page) => page.evaluate(() => window.RFMotion.idle());
 const frames = (page, n = 2) => page.evaluate((k) => new Promise((resolve) => {
   const step = (i) => (i ? requestAnimationFrame(() => step(i - 1)) : resolve());
   step(k);
@@ -107,43 +46,6 @@ function runningAnimations(page) {
       .map((a) => `${a.constructor.name} ${a.animationName || a.transitionProperty || ''} on ${a.effect?.target?.id || a.effect?.target?.className || a.effect?.target?.tagName || '?'} (${a.effect?.getComputedTiming().duration} ms, t ${Math.round(a.currentTime)})`);
     if (window.RFMotion && window.RFMotion.activeCount() > 0) out.push(`RFMotion.activeCount ${window.RFMotion.activeCount()}`);
     return out;
-  });
-}
-
-// The inline values a press could leave behind: every inline longhand (Chrome may
-// re-serialise style text after revert(), design point 6) and the four motion ones.
-async function inlineState(locator) {
-  return locator.evaluate((el) => {
-    const longhands = {};
-    for (let i = 0; i < el.style.length; i++) longhands[el.style[i]] = el.style.getPropertyValue(el.style[i]);
-    return {
-      longhands,
-      scale: el.style.scale, translate: el.style.translate, opacity: el.style.opacity, transform: el.style.transform,
-      computed: { scale: getComputedStyle(el).scale, opacity: getComputedStyle(el).opacity },
-    };
-  });
-}
-
-async function center(locator) {
-  const b = await locator.boundingBox();
-  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
-}
-
-// A point on an element's own surface (a row, a form), off its links, buttons and
-// fields, so a press there is the element's own.
-async function rowSpot(locator) {
-  await locator.scrollIntoViewIfNeeded();
-  return locator.evaluate((row) => {
-    const r = row.getBoundingClientRect();
-    for (const fy of [0.5, 0.6, 0.7, 0.8, 0.9, 0.4, 0.3, 0.2, 0.1]) {
-      for (let fx = 0.95; fx > 0.05; fx -= 0.05) {
-        const x = r.left + r.width * fx;
-        const y = r.top + r.height * fy;
-        const hit = document.elementFromPoint(x, y);
-        if (hit && row.contains(hit) && !hit.closest('a, button, [role=button], [role=switch], label, input, select, textarea')) return { x, y };
-      }
-    }
-    throw new Error(`no bare spot on ${row.id}`);
   });
 }
 
@@ -252,6 +154,7 @@ test('motion e2e: a press plays one short scale animation and the click still la
   expect(rowDown.animations, JSON.stringify(rowDown)).toHaveLength(1);
   expect(rowDown.animations[0].target).toBe(`div#article-row-${id}.article-row`);
   expect(Number(rowDown.animations[0].scale[1])).toBeGreaterThan(0.95);
+  expect(Number(rowDown.animations[0].scale[1])).toBeLessThan(1);
   expect(rowDown.animations[0].scale.at(-1)).toBe('none');
   expect(rowDown.animations[0].endTime).toBeLessThanOrEqual(165);
   await Promise.all([
@@ -304,17 +207,6 @@ test('motion e2e: presses leave no trace', async ({ page }) => {
     await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})));
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
-  // Transitions still running on the element once RFMotion is idle, by property and
-  // keyframes (an identity scale/translate transition after revert() is a no-op).
-  const leftovers = (target) => target.evaluate((el) => el.getAnimations()
-    .filter((a) => a.playState === 'running')
-    .map((a) => {
-      const prop = a.transitionProperty || a.animationName || '';
-      const values = a.effect.getKeyframes().map((k) => k[prop]);
-      const rest = (v) => (/^(none|1( 1)*|0px( 0px)*)$/.test(String(v).trim()) ? 'rest' : v);
-      return { kind: a.constructor.name, prop, identity: values.length > 0 && values.every((v) => rest(v) === rest(values[0])), values };
-    }));
-
   for (const [name, target] of [['button', button], ['read row', readRow], ['unread row', unreadRow]]) {
     await settleOwn(target);
     const before = await inlineState(target);
@@ -390,12 +282,46 @@ test('motion e2e: a closing menu lets the click through at once', async ({ page,
   await login(page, s.alice.email, s.password);
   await page.goto('/app');
   // Record, in the page, each Escape and each click with what it hit and whether the
-  // overlay was still on its way out at that moment.
+  // overlay was still on its way out at that moment. The exit is held so that no load
+  // can race it: the observer reacts to the closing mutation in its microtask (the same
+  // task as the close), forces style and pauses the CSS transitions and animations of
+  // the overlay and its subtree; __release plays them on.
   await page.evaluate(() => {
     window.__close = [];
-    const exiting = (el) => !!el && (el.getAnimations({ subtree: false }).some((a) => a.playState === 'running')
+    // A held (paused) exit counts as still exiting, as does a running one.
+    const exiting = (el) => !!el && (el.getAnimations({ subtree: false }).some((a) => a.playState === 'running' || a.playState === 'paused')
       || (Number(getComputedStyle(el).opacity) > 0 && Number(getComputedStyle(el).opacity) < 1));
     window.__exitTarget = null;
+    let held = [];
+    let observer = null;
+    window.__hold = (selector) => {
+      const el = document.querySelector(selector);
+      held = [];
+      window.__exitTarget = selector;
+      observer = new MutationObserver(() => {
+        const closing = el.tagName === 'DIALOG' ? !el.open : el.getAttribute('aria-hidden') === 'true';
+        if (!closing) return;
+        observer.disconnect();
+        void getComputedStyle(el).opacity;
+        held = el.getAnimations({ subtree: true })
+          .filter((a) => ['CSSTransition', 'CSSAnimation'].includes(a.constructor.name) && a.playState === 'running')
+          .map((a) => {
+            a.pause();
+            return {
+              animation: a,
+              own: a.effect.target === el && !a.effect.pseudoElement,
+              on: `${window.__label(a.effect.target)}${a.effect.pseudoElement || ''}`,
+              prop: a.transitionProperty || a.animationName,
+              duration: a.effect.getTiming().duration,
+            };
+          });
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ['aria-hidden', 'open'] });
+    };
+    window.__release = () => {
+      observer.disconnect();
+      return held.map(({ animation, ...rec }) => { animation.play(); return rec; });
+    };
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__close.push({ type: 'escape', t: performance.now() }); }, true);
     // Armed for one click after each Escape below; that click is swallowed, so the
     // page stays as it is.
@@ -412,45 +338,80 @@ test('motion e2e: a closing menu lets the click through at once', async ({ page,
     const click = window.__close.filter((r) => r.type === 'click').at(-1);
     return { esc, click, delta: click && esc ? click.t - esc.t : null };
   });
+  // Escape, hold the exit, click where the overlay was, let the exit finish.
+  const escapeAndClick = async (selector, point) => {
+    await page.evaluate((sel) => window.__hold(sel), selector);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(point.x, point.y);
+    const pair = await lastPair();
+    return { ...pair, held: await page.evaluate(() => window.__release()) };
+  };
+  // Every exit is --t-fast (125 ms), and nothing held is past --t-fast-max.
+  const expectShortExit = (pair) => {
+    const what = JSON.stringify(pair);
+    expect(pair.held.filter((h) => h.own).length, `a held exit: ${what}`).toBeGreaterThan(0);
+    for (const h of pair.held) expect(h.duration, what).toBeLessThanOrEqual(165);
+    for (const h of pair.held.filter((x) => x.own)) expect(h.duration, what).toBe(125);
+  };
+  // A slow machine on demand (Chromium only).
+  const rate = Number(process.env.RF_E2E_CPU_THROTTLE || 0);
+  const cdp = rate && browserName === 'chromium' ? await page.context().newCDPSession(page) : null;
 
   // The list header's View options menu.
   const trigger = page.locator('#list-view-menu-trigger');
   const pop = page.locator('#list-view-menu-popover');
-  await trigger.click();
-  await expect(pop).toBeVisible();
-  await idle(page);
-  await page.waitForFunction(() => document.querySelector('#list-view-menu-popover').getAnimations().every((a) => a.playState !== 'running'));
-  const item = pop.getByRole('menuitemradio').first();
-  const ip = await center(item);
-  await page.evaluate(() => { window.__exitTarget = '#list-view-menu-popover'; });
-  await page.keyboard.press('Escape');
-  await page.mouse.click(ip.x, ip.y);
-  const menuPair = await lastPair();
+  const openMenu = async () => {
+    await trigger.click();
+    await expect(pop).toBeVisible();
+    await idle(page);
+    await page.waitForFunction(() => document.querySelector('#list-view-menu-popover').getAnimations().every((a) => a.playState !== 'running'));
+    return center(pop.getByRole('menuitemradio').first());
+  };
+  let ip = await openMenu();
+  if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+  const menuPair = await escapeAndClick('#list-view-menu-popover', ip);
   expect(menuPair.click.inside, JSON.stringify(menuPair)).toBe(false);
   expect(menuPair.click.exiting, `the menu was still fading: ${JSON.stringify(menuPair)}`).toBe(true);
-  expect(menuPair.delta).toBeLessThan(125);
+  expectShortExit(menuPair);
+  await expect(pop).toBeHidden();
+  // The negative control: the same sequence with the closing menu catching the pointer
+  // again must put the click inside it, so the check above is able to fail. The dialog
+  // has none: Chrome does not hit-test a closing <dialog> at all, even with the exit held
+  // and pointer-events: auto !important (also on a bare page; Chrome 158, 2026-11-28).
+  ip = await openMenu();
+  const style = await page.addStyleTag({ content: "#list-view-menu-popover[aria-hidden='true'], #list-view-menu-popover[aria-hidden='true'] * { pointer-events: auto !important; }" });
+  const controlPair = await escapeAndClick('#list-view-menu-popover', ip);
+  await style.evaluate((el) => el.remove());
+  expect(controlPair.click.inside, `control: ${JSON.stringify(controlPair)}`).toBe(true);
   await expect(pop).toBeHidden();
 
   // The shortcuts dialog ('?').
-  await page.locator('body').focus();
-  await page.keyboard.press('?');
   const dlg = page.locator('#shortcuts-dialog');
-  await expect(dlg).toHaveJSProperty('open', true);
-  await idle(page);
-  await page.waitForFunction(() => document.querySelector('#shortcuts-dialog').getAnimations({ subtree: true }).every((a) => a.playState !== 'running'));
-  const panel = dlg.locator('> *').first();
-  const dp = await center(panel);
-  await page.evaluate(() => { window.__exitTarget = '#shortcuts-dialog'; });
-  await page.keyboard.press('Escape');
-  await page.mouse.click(dp.x, dp.y);
-  const dialogPair = await lastPair();
+  const openDialog = async () => {
+    await page.locator('body').focus();
+    await page.keyboard.press('?');
+    await expect(dlg).toHaveJSProperty('open', true);
+    await idle(page);
+    await page.waitForFunction(() => document.querySelector('#shortcuts-dialog').getAnimations({ subtree: true }).every((a) => a.playState !== 'running'));
+    return center(dlg.locator('> *').first());
+  };
+  const expectClosed = async () => {
+    await expect(dlg).toHaveJSProperty('open', false);
+    await expect(dlg).toBeHidden();
+    expect(await dlg.evaluate((el) => el.matches(':modal'))).toBe(false);
+  };
+  const dp = await openDialog();
+  const dialogPair = await escapeAndClick('#shortcuts-dialog', dp);
   expect(dialogPair.click.inside, JSON.stringify(dialogPair)).toBe(false);
   // Chrome keeps a closing <dialog> fading (allow-discrete); in WebKit nothing was still
-  // running on it 41 ms after Escape (2026-11-28), so there the passing click is enough.
-  if (browserName === 'chromium') expect(dialogPair.click.exiting, `the dialog was still fading: ${JSON.stringify(dialogPair)}`).toBe(true);
-  expect(dialogPair.delta).toBeLessThan(125);
-  await expect(dlg).toHaveJSProperty('open', false);
-  expect(await dlg.evaluate((el) => el.matches(':modal'))).toBe(false);
+  // running on it 41 ms after Escape (2026-11-28), so there is nothing to hold, and the
+  // passing click is enough.
+  if (browserName === 'chromium') {
+    expect(dialogPair.click.exiting, `the dialog was still fading: ${JSON.stringify(dialogPair)}`).toBe(true);
+    expectShortExit(dialogPair);
+  }
+  await expectClosed();
+  if (cdp) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   test.info().annotations.push({ type: 'closing overlays', description: JSON.stringify({ menu: menuPair, dialog: dialogPair }) });
 });
 
@@ -698,3 +659,615 @@ test('motion e2e: navigating between screens cross-fades within --t-fast-max', a
     },
     '/settings', ['#toaster .toast:not([aria-hidden="true"])', '#tab-bar']);
 });
+
+// ====================================================================================
+// Stage 2 (plan s2-T18): lists, article actions and counters, with the motion user's
+// feed of 200 articles. recorder() (motion-helpers) says what really animated.
+// ====================================================================================
+
+test.describe('stage 2', () => {
+  test.use({ viewport: { width: 1400, height: 1200 } });
+  test.beforeEach(async ({ page }) => { await page.addInitScript(recorder); });
+
+  // The toolbar's own "Remove from Saved" (the ··· menu has the same item).
+  const unsaveButton = (page) => page.locator('#article-detail').getByRole('button', { name: 'Remove from Saved', exact: true });
+  const rows = (page) => page.locator('#article-list > .article-row');
+  const feedLink = (page) => page.locator('#sidebar a[hx-get*="feed_id="]:visible').first();
+  const viewLink = (page, q) => page.locator(`#sidebar a[hx-get="/htmx/articles${q}"]:visible`).first();
+
+  // The reader with the motion user's list, at rest.
+  async function reader(page) {
+    await login(page, s.motion.email, s.password);
+    await page.goto('/app');
+    await expect(rows(page).first()).toBeVisible();
+    await rest(page);
+  }
+
+  // htmx done, the layer idle, and two frames for what a microtask or observer queued.
+  async function rest(page) {
+    await settled(page);
+    await frames(page);
+    await idle(page);
+  }
+
+  // Runs act() from rest, waits for `until` in the trace, and returns what started.
+  async function action(page, name, act, until) {
+    await rest(page);
+    await clearRecorded(page);
+    await act();
+    if (until) {
+      await expect.poll(() => presets(page).then((p) => p.join('\n')), { message: `${name}: ${until}`, timeout: 5_000 })
+        .toContain(until).catch((e) => expect.soft(null, String(e.message)).toBe(until));
+    }
+    await rest(page);
+    const trace = await presets(page);
+    const rec = await recorded(page);
+    test.info().annotations.push({ type: name, description: JSON.stringify(trace) });
+    return { trace, anims: rec.anims, count: (line) => trace.filter((t) => t === line).length };
+  }
+
+  // Every recorded animation was on a connected, live element one frame after it began.
+  function allAlive(anims, what) {
+    const dead = anims.filter((a) => a.alive === false);
+    expect.soft(dead.map((a) => `${a.tag}#${a.id} .${a.cls}`), `${what}: animations dead a frame later`).toEqual([]);
+  }
+
+  const withKey = (anims, key) => anims.filter((a) => key in a.frames);
+  // The engine calls Element.animate once per property: the rows that move, and the
+  // rows that only get their opacity.
+  const cascadeOf = (anims) => {
+    const inRows = anims.filter((x) => x.cls.includes('article-row'));
+    const moving = withKey(inRows, 'translate');
+    const ids = new Set(moving.map((x) => x.id));
+    return { moving, held: inRows.filter((x) => 'opacity' in x.frames && !ids.has(x.id)) };
+  };
+
+  test('motion e2e: each stage-2 action answers with its preset', async ({ page }) => {
+    await reader(page);
+    const LIST = 'section#article-list';
+
+    // View switch: one cascade; at most 10 rows move, the rest in view are held.
+    let a = await action(page, 'view switch', () => feedLink(page).click(), `list-enter ${LIST}`);
+    expect.soft(a.count(`list-enter ${LIST}`), 'view switch: one cascade').toBe(1);
+    let { moving, held } = cascadeOf(a.anims);
+    expect.soft(moving.length, 'view switch: moving rows').toBe(10);
+    expect.soft(held.length, 'view switch: held rows in view').toBeGreaterThan(0);
+    for (const h of held) expect.soft([h.delay, h.duration], 'held row timing').toEqual([180, 1]);
+    for (const m of moving) expect.soft(m.delay + m.duration, 'cascade budget').toBeLessThanOrEqual(400);
+    allAlive(a.anims, 'view switch');
+
+    // Load more: only the new rows, at most 10 moving.
+    const before = await rows(page).evaluateAll((els) => els.map((e) => e.id));
+    a = await action(page, 'load more', () => page.locator('#article-list').evaluate((el) => { el.scrollTop = el.scrollHeight; }), `list-enter ${LIST}`);
+    expect.soft(await rows(page).count()).toBeGreaterThan(before.length);
+    moving = cascadeOf(a.anims).moving;
+    expect.soft(moving.length, 'load more: moving rows').toBeGreaterThan(0);
+    expect.soft(moving.length, 'load more: moving rows').toBeLessThanOrEqual(10);
+    expect.soft(a.anims.filter((x) => before.includes(x.id) && 'opacity' in x.frames).map((x) => x.id), 'load more: old rows stay').toEqual([]);
+
+    // Star on a row: one pop and six particles on its centre, then gone.
+    await feedLink(page).click();
+    await rest(page);
+    const row = rows(page).nth(3);
+    const rowId = await row.getAttribute('id');
+    const star = row.locator('[data-star-btn]');
+    a = await action(page, 'star', () => star.click(), 'star-on');
+    expect.soft(a.trace.filter((t) => t.startsWith('star-')), 'star: one owner').toEqual(['star-on button']);
+    const spans = a.anims.filter((x) => x.tag === 'span' && x.style.left && 'translate' in x.frames);
+    expect.soft(spans.length, 'star: six particles').toBe(6);
+    const btn = a.anims.find((x) => x.tag === 'button' && 'scale' in x.frames && x.frames.scale.length === 3 && Number(x.frames.scale[1]) > 1.1);
+    expect.soft(btn?.row, 'star: the row star pops').toBe(rowId);
+    const box = await star.boundingBox();
+    for (const p of spans) {
+      expect.soft(Math.abs(parseFloat(p.style.left) - (box.x + box.width / 2)), 'particle x').toBeLessThan(2);
+      expect.soft(Math.abs(parseFloat(p.style.top) - (box.y + box.height / 2)), 'particle y').toBeLessThan(2);
+    }
+    await expect(page.locator('#rf-motion-layer > *')).toHaveCount(0);
+    // The star at its peak (1.2) is not clipped by an ancestor that cuts its overflow.
+    expect.soft(await clippedAtPeak(star), 'row star at 1.2 inside every clipping ancestor').toEqual([]);
+
+    a = await action(page, 'unstar', () => star.click(), 'star-off');
+    expect.soft(a.trace.filter((t) => t.startsWith('star-')), 'unstar: one owner').toEqual(['star-off button']);
+    await expect(page.locator('#rf-motion-layer > *')).toHaveCount(0);
+
+    // A covered star gets the pop and no particles ('s' stars the open article).
+    await rows(page).nth(3).click();
+    await expect(page.locator('#article-detail article')).toHaveCount(1);
+    await expect(rows(page).nth(3)).toHaveAttribute('data-is-read', 'true');
+    await rest(page);
+    await star.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const cover = document.createElement('div');
+      cover.id = 'e2e-cover';
+      Object.assign(cover.style, { position: 'fixed', left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px`, zIndex: '9999' });
+      document.body.appendChild(cover);
+    });
+    const covered = await star.boundingBox();
+    a = await action(page, 'covered star', () => page.keyboard.press('s'), 'star-on');
+    // The open article has two stars of its own (they may burst): each of the three
+    // controls on screen pops once, and the covered row star gets no particles.
+    const popped = await page.evaluate(() => window.RFMotion.trace.filter((r) => r.name === 'star-on').map((r) => {
+      const t = r.target;
+      const box = t.getBoundingClientRect();
+      const kind = ['data-header-star', 'data-bottom-star'].find((a) => t.hasAttribute(a))
+        || (t.hasAttribute('data-star-btn') ? t.closest('.article-row')?.id : t.outerHTML.slice(0, 80));
+      return { kind, shown: t.checkVisibility() && box.width > 0 && box.height > 0 };
+    }));
+    expect.soft(popped.map((p) => p.kind).sort(), 'covered star: one pop per control').toEqual(['data-bottom-star', 'data-header-star', rowId].sort());
+    expect.soft(popped.filter((p) => !p.shown), 'covered star: nothing hidden pops').toEqual([]);
+    expect.soft(a.anims.filter((x) => x.tag === 'span' && x.style.left
+      && Math.abs(parseFloat(x.style.left) - (covered.x + covered.width / 2)) < 4
+      && Math.abs(parseFloat(x.style.top) - (covered.y + covered.height / 2)) < 4), 'covered star: no particles on it').toEqual([]);
+    await page.locator('#e2e-cover').evaluate((el) => el.remove());
+    await action(page, 'unstar by key', () => page.keyboard.press('s'), 'star-off');
+
+    // Read: opening an unread row marks it read: one dot, each changed counter once.
+    const unread = rows(page).nth(5);
+    await expect(unread).toHaveAttribute('data-is-read', 'false');
+    a = await action(page, 'read by opening', () => unread.click(), 'read-dot');
+    expect.soft(a.trace.filter((t) => t.startsWith('read-dot')).length, 'read: one dot').toBe(1);
+    await expect.poll(() => presets(page).then((p) => p.filter((t) => t.startsWith('count-pop')).length), { timeout: 5_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(500); // the sidebar refresh that follows
+    await rest(page);
+    const pops = await page.evaluate(() => {
+      const per = new Map();
+      for (const r of window.RFMotion.trace) if (r.name === 'count-pop') per.set(r.target, (per.get(r.target) || 0) + 1);
+      return [...per].map(([el, n]) => `${el.closest('[id]')?.id}: ${n}`);
+    });
+    expect.soft(pops.filter((p) => !p.endsWith(': 1')), `one change, one pop (${pops})`).toEqual([]);
+
+    a = await action(page, 'unread by key', () => page.keyboard.press('m'), 'read-dot');
+    expect.soft(a.trace.filter((t) => t.startsWith('read-dot')).length, 'unread: one dot').toBe(1);
+    allAlive(a.anims, 'unread');
+
+    // Archive: one pop on the indicator, one on each visible archive control, no FLIP.
+    const toolbar = page.locator('#article-detail [data-article-toolbar]');
+    a = await action(page, 'archive', () => toolbar.locator('[data-header-archive]').click(), 'pop ');
+    const popsA = a.trace.filter((t) => t.startsWith('pop '));
+    expect.soft(popsA.length, `archive pops ${popsA}`).toBeGreaterThan(0);
+    expect.soft(a.anims.some((x) => x.row && 'scale' in x.frames && x.frames.scale[0] !== '1' && x.tag !== 'div'), 'archive: the indicator pops').toBe(true);
+    expect.soft(a.trace.filter((t) => t.startsWith('flip')), 'archive: no flip').toEqual([]);
+    allAlive(a.anims, 'archive');
+
+    // j / k: the new article fades in, the cursor row flashes and drops the class.
+    await rest(page);
+    await page.evaluate(() => {
+      window.__flash = [];
+      const t = () => performance.now();
+      document.addEventListener('animationend', (e) => { if (e.animationName === 'rf-flash') window.__flash.push({ end: t() }); }, true);
+      new MutationObserver((records) => records.forEach((r) => {
+        const had = /\brf-flash\b/.test(r.oldValue || '');
+        const has = r.target.classList.contains('rf-flash');
+        if (had !== has) window.__flash.push({ [has ? 'on' : 'off']: t(), id: r.target.id });
+      })).observe(document.getElementById('article-list'), { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+    });
+    for (const key of ['j', 'k']) {
+      await page.evaluate(() => { window.__flash.length = 0; });
+      a = await action(page, key, () => page.keyboard.press(key), 'fade-up-short article');
+      expect.soft(a.trace.filter((t) => t.startsWith('fade-up-short article')).length, `${key}: one article entrance`).toBe(1);
+      expect.soft(a.trace.filter((t) => t.startsWith('flash div')).length, `${key}: one flash`).toBe(1);
+      await expect.poll(() => page.evaluate(() => window.__flash.some((f) => f.off))).toBe(true);
+      const flash = await page.evaluate(() => window.__flash);
+      const on = flash.find((f) => f.on).on;
+      const end = flash.find((f) => f.end)?.end;
+      const off = flash.find((f) => f.off).off;
+      expect.soft(end, `${key}: animationend rf-flash ${JSON.stringify(flash)}`).toBeTruthy();
+      expect.soft(off - on, `${key}: removed on animationend, before the 800 ms timer`).toBeLessThan(790);
+      allAlive(a.anims, key);
+    }
+
+    // Mark all: the wave over at most 12 dots, 15 ms apart, and the counters pop.
+    await feedLink(page).click();
+    await rest(page);
+    a = await action(page, 'mark all', () => page.locator('#article-list [data-list-header] [data-action="mark-all-read"]').click(), 'mark-all-wave');
+    expect.soft(a.count(`mark-all-wave ${LIST}`), 'mark all: one wave').toBe(1);
+    expect.soft(a.trace.filter((t) => t.startsWith('count-pop')).length, 'mark all: counters pop').toBeGreaterThan(0);
+    const dots = a.anims.filter((x) => x.cls.includes('rf-unread-dot'));
+    expect.soft(dots.length, 'wave: dots').toBeGreaterThan(0);
+    const waveDots = dots.filter((x) => x.duration === 125 && x.delay % 15 === 0);
+    expect.soft(Math.max(...waveDots.map((x) => x.delay + x.duration)), 'wave within 300 ms').toBeLessThanOrEqual(300);
+    allAlive(dots, 'wave');
+
+    // Saved: removing the open article drops its row, the next one slides up and the
+    // empty panel fades in.
+    await viewLink(page, '?saved_only=true').click();
+    await rest(page);
+    await expect(rows(page)).toHaveCount(2);
+    await rows(page).first().click();
+    await expect(page.locator('#article-detail article')).toHaveCount(1);
+    await rest(page);
+    await page.waitForTimeout(700); // the mark-read timer of the open article
+    const unsave = unsaveButton(page);
+    await expect(unsave).toBeVisible();
+    const secondId = await rows(page).nth(1).getAttribute('id');
+    a = await action(page, 'saved removal', () => unsave.click(), 'flip');
+    await expect(rows(page)).toHaveCount(1);
+    expect.soft(a.count(`flip div#${secondId}.article-row`), 'saved: the next row flips').toBe(1);
+    expect.soft(a.trace.filter((t) => t === 'fade-up div').length, 'saved: the empty state fades up').toBe(1);
+    allAlive(a.anims, 'saved removal');
+    expect((await recorded(page)).errors).toEqual([]);
+  });
+
+  test('motion e2e: input is never blocked', async ({ page }) => {
+    await reader(page);
+    await page.evaluate(() => {
+      window.__clicks = [];
+      window.addEventListener('click', () => window.__clicks.push(window.RFMotion.activeCount()), true);
+    });
+    // Clicks where `pick` points, as soon as the new view's cascade is running.
+    const during = async (link, pick) => {
+      await rest(page);
+      await rows(page).first().evaluate((el) => { window.__oldRow = el; });
+      await link.click();
+      const at = await page.waitForFunction((sel) => {
+        const list = [...document.querySelectorAll('#article-list > .article-row')];
+        if (!list.length || list[0] === window.__oldRow || window.RFMotion.activeCount() < 10) return null;
+        const el = sel.star ? list[sel.n].querySelector('[data-star-btn]') : list[sel.n].querySelector('[data-article-title]');
+        const r = el.getBoundingClientRect();
+        return { x: r.x + Math.min(r.width / 2, 40), y: r.y + r.height / 2, id: list[sel.n].dataset.articleId };
+      }, pick, { polling: 'raf' }).then((h) => h.jsonValue());
+      await page.mouse.click(at.x, at.y);
+      expect(await page.evaluate(() => window.__clicks.at(-1)), 'clicked while the cascade ran').toBeGreaterThan(0);
+      return at.id;
+    };
+    const second = await during(feedLink(page), { n: 1 });
+    await expect(page.locator(`#article-detail article[data-article-id="${second}"]`)).toHaveCount(1);
+
+    const starred = await during(feedLink(page), { n: 7, star: true });
+    const star = page.locator(`#article-row-${starred} [data-star-btn]`);
+    await expect(star).toHaveAttribute('title', 'Remove star');
+    await rest(page);
+    await expect(star).toHaveAttribute('title', 'Remove star');
+
+    // Saved removal: the row is gone in the task of the answer, while its neighbour is
+    // still sliding.
+    await viewLink(page, '?saved_only=true').click();
+    await rest(page);
+    await rows(page).first().click();
+    await expect(page.locator('#article-detail article')).toHaveCount(1);
+    await rest(page);
+    const firstId = await rows(page).first().getAttribute('id');
+    await page.evaluate((id) => {
+      document.addEventListener('savedArticleRemoved', () => queueMicrotask(() => {
+        window.__removal = { gone: !document.getElementById(id), flying: window.RFMotion.activeCount() };
+      }), true);
+    }, firstId);
+    await unsaveButton(page).click();
+    const removal = await page.waitForFunction(() => window.__removal).then((h) => h.jsonValue());
+    expect(removal.gone, JSON.stringify(removal)).toBe(true);
+    expect((await recorded(page)).errors).toEqual([]);
+  });
+
+  test('motion e2e: lists and FLIP leave no trace', async ({ page }) => {
+    await reader(page);
+    // Row 13 (past the cascade cap, in view) becomes read.
+    const far = rows(page).nth(12);
+    await far.click();
+    await expect(far).toHaveAttribute('data-is-read', 'true');
+    const farId = await far.getAttribute('id');
+    const nearId = await rows(page).nth(1).getAttribute('id'); // read by the seed
+    await rest(page);
+    // Another article is opened after it: the open article's row is not dimmed.
+    await rows(page).nth(15).click();
+    await expect(page.locator(`#article-detail article[data-article-id="${await rows(page).nth(15).getAttribute('data-article-id')}"]`)).toHaveCount(1);
+    await rest(page);
+    await page.mouse.move(1300, 600);
+
+    const state = (id) => inlineState(page.locator(`#${id}`));
+    await feedLink(page).click();
+    await rest(page);
+    await expect(page.locator(`#${farId}`)).toHaveAttribute('data-is-read', 'true');
+    await page.waitForTimeout(400); // any transition a finished animation would start
+    await clearRecorded(page);
+    await clearTrace(page);
+    await feedLink(page).click();
+    await expect.poll(() => presets(page)).toContain('list-enter section#article-list');
+    await rest(page);
+    await page.waitForTimeout(400);
+    const entered = await recorded(page);
+    expect(entered.anims.some((x) => x.id === farId), 'the far row was held').toBe(true);
+    expect(entered.runs.filter((r) => r.cls.includes('article-row')), 'no opacity transition on a row after list-enter').toEqual([]);
+    const fresh = { near: await state(nearId), far: await state(farId) };
+    for (const [k, v] of Object.entries(fresh)) {
+      expect([v.opacity, v.translate, v.scale, v.computed.opacity], k).toEqual(['', '', '', '0.75']);
+    }
+
+    // FLIP: the Saved view's second row slides up.
+    await viewLink(page, '?saved_only=true').click();
+    await rest(page);
+    await rows(page).nth(1).click(); // read it, so the survivor is a read row
+    await rest(page);
+    await page.waitForTimeout(700);
+    const survivor = await rows(page).nth(1).getAttribute('id');
+    await rows(page).first().click();
+    await rest(page);
+    await page.waitForTimeout(700);
+    await page.mouse.move(1300, 600);
+    const flipBefore = await state(survivor);
+    await clearRecorded(page);
+    await unsaveButton(page).click();
+    await expect.poll(() => presets(page).then((p) => p.join('\n'))).toContain(`flip div#${survivor}.article-row`);
+    await rest(page);
+    await page.waitForTimeout(400);
+    expect((await recorded(page)).runs.filter((r) => r.id === survivor), 'no opacity transition after FLIP').toEqual([]);
+    expect(await state(survivor)).toEqual(flipBefore);
+
+    // A native cancel() of everything in the middle of a cascade leaves nothing.
+    await rest(page);
+    await rows(page).first().evaluate((el) => { window.__oldRow = el; });
+    await feedLink(page).click();
+    await page.waitForFunction(() => {
+      const first = document.querySelector('#article-list > .article-row');
+      if (!first || first === window.__oldRow || window.RFMotion.activeCount() < 10) return false;
+      document.getAnimations().forEach((x) => x.cancel());
+      return true;
+    }, null, { polling: 'raf' });
+    await rest(page);
+    expect(await page.evaluate(() => window.RFMotion.activeCount())).toBe(0);
+    expect(await rows(page).evaluateAll((els) => els.filter((el) => el.style.opacity || el.style.translate || el.style.scale).map((el) => `${el.id} ${el.getAttribute('style')}`))).toEqual([]);
+    await expect(page.locator('#rf-motion-layer > *')).toHaveCount(0);
+    expect((await recorded(page)).errors).toEqual([]);
+  });
+
+  test('motion e2e: a long list cascades at most 10 rows without long tasks from the layer', async ({ page, browserName }, testInfo) => {
+    await login(page, s.motion.email, s.password);
+    await page.goto('/settings/reading');
+    await page.locator('#reading-form [name="articles_per_page"]').fill('200');
+    await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/settings/reading/save')),
+      page.locator('#reading-form button[type="submit"]').click(),
+    ]);
+    await page.goto('/app');
+    await expect.poll(() => rows(page).count()).toBeGreaterThan(150);
+    await rest(page);
+    await page.evaluate(() => {
+      window.__long = [];
+      if (!PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) return;
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => window.__long.push({
+        duration: e.duration, scripts: e.scripts.map((x) => ({ url: x.sourceURL, fn: x.sourceFunctionName, ms: x.duration, forced: x.forcedStyleAndLayoutDuration })),
+      }))).observe({ type: 'long-animation-frame' });
+    });
+    await clearRecorded(page);
+    await feedLink(page).click();
+    await expect.poll(() => presets(page)).toContain('list-enter section#article-list');
+    const running = await page.evaluate(() => new Set(document.getAnimations()
+      .filter((a) => a.effect?.target?.classList?.contains('article-row') && a.effect.getKeyframes().some((k) => 'translate' in k))
+      .map((a) => a.effect.target)).size);
+    expect(running).toBeLessThanOrEqual(10);
+    await rest(page);
+    await page.waitForTimeout(500);
+    expect((await presets(page)).filter((t) => t.startsWith('list-enter'))).toHaveLength(1);
+    expect(await rows(page).count()).toBeGreaterThan(150);
+    const long = await page.evaluate(() => window.__long);
+    testInfo.annotations.push({ type: `long frames (${browserName})`, description: JSON.stringify(long) });
+    console.log(`long frames, 200 rows: ${JSON.stringify(long)}`);
+    const ours = long.flatMap((e) => e.scripts).filter((x) => /motion(-presets)?\.js/.test(x.url) && x.ms > 50);
+    expect(ours, 'long scripts of the motion layer').toEqual([]);
+  });
+
+  // Frame 0 of a hovered swatch's press is its resting hover scale, in both engines.
+  test('motion e2e: a press on a hovered label swatch starts from its hover scale', async ({ page }) => {
+    await login(page, s.alice.email, s.password);
+    await page.goto('/settings/labels');
+    const swatch = page.locator('.color-swatch:visible').nth(2);
+    await swatch.hover();
+    await expect.poll(() => swatch.evaluate((el) => getComputedStyle(el).scale)).toBe('1.1');
+    await idle(page);
+    await clearTrace(page);
+    await page.mouse.down();
+    const down = await page.evaluate(() => window.__presses.at(-1));
+    await page.mouse.up();
+    expect(down.animations, JSON.stringify(down)).toHaveLength(1);
+    const [first, dip, last] = down.animations[0].scale;
+    expect(Number(first)).toBeCloseTo(1.1, 3);
+    expect(Number(dip)).toBeLessThan(1.1);
+    expect(Number(dip)).toBeGreaterThan(1);
+    expect(Number(last)).toBeCloseTo(1.1, 3);
+    await idle(page);
+    expect(await swatch.evaluate((el) => el.style.scale)).toBe('');
+  });
+
+  // What an AI block does between its swap and its entrance: busy-in holds the spinner
+  // unseen from the first frame, and a finished block does not show before it fades.
+  // (No worker here: WebKit hands page.route() none of a controlled page's requests.)
+  test.describe('AI blocks', () => {
+    test.use({ serviceWorkers: 'block' });
+    test('motion e2e: the AI spinner and the finished block never flash before they fade in', async ({ page }) => {
+      await reader(page);
+      await rows(page).first().click();
+      await expect(page.locator('#article-detail article')).toHaveCount(1);
+      await rest(page);
+      const id = await rows(page).first().getAttribute('data-article-id');
+      const block = `ai-summary-${id}`;
+      let answers = 0;
+      await page.route(`**/htmx/articles/${id}/ai-summary/poll`, (route) => {
+        answers += 1;
+        const body = answers === 1
+          ? `<div id="${block}" hx-get="/htmx/articles/${id}/ai-summary/poll" hx-trigger="every 1s" hx-swap="outerHTML" class="flex items-center gap-2 text-sm py-2">Generating</div>`
+          : `<div id="${block}" class="text-sm py-2">Done summary</div>`;
+        return route.fulfill({ contentType: 'text/html', body });
+      });
+      // The seed never finishes an AI job, so the block and its poll are put in by hand.
+      await page.evaluate((b) => {
+        let el = document.getElementById(b);
+        if (!el) {
+          el = document.createElement('div');
+          el.id = b;
+          document.querySelector('#article-detail article').prepend(el);
+        }
+        el.textContent = 'Old';
+        window.__ai = [];
+        const t0 = performance.now();
+        const step = () => {
+          const now = document.getElementById(b);
+          if (now) window.__ai.push({ text: now.textContent.trim(), opacity: Number(getComputedStyle(now).opacity) });
+          if (performance.now() - t0 < 3500) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+        document.dispatchEvent(new CustomEvent('summaryStarted', { detail: { id: Number(b.split('-').pop()) } }));
+      }, block);
+      await expect(page.locator(`#${block}`)).toHaveText('Done summary', { timeout: 6_000 });
+      await page.waitForTimeout(2500);
+      const samples = await page.evaluate(() => window.__ai);
+      const seq = (text) => samples.filter((x) => x.text === text).map((x) => x.opacity);
+      expect((await presets(page)).filter((t) => /^(busy-in|fade-up) /.test(t))).toEqual([`busy-in div#${block}`, `fade-up div#${block}`]);
+      for (const text of ['Generating', 'Done summary']) {
+        const o = seq(text);
+        expect.soft(o.at(-1), `${text} ends visible`).toBe(1);
+        expectNoFlash(o, text);
+      }
+    });
+  });
+});
+
+// Opacity per frame of a block from its first frame on: it comes in below full and only
+// gets more visible. A frame at full before the entrance hid it would break both.
+function expectNoFlash(o, what) {
+  expect.soft(o[0], `${what}: the first frame is not yet at full (${o.slice(0, 20)})`).toBeLessThan(1);
+  expect.soft(o.filter((v, i) => i && v < o[i - 1] - 0.001), `${what}: frames less visible than the one before (${o.slice(0, 20)})`).toEqual([]);
+}
+
+// ---- stage 2, two columns: the inline article ------------------------------------------
+
+test.describe('stage 2, two columns', () => {
+  test.use({ viewport: { width: 900, height: 900 } });
+
+  test('motion e2e: the inline article fades up without showing first', async ({ page }) => {
+    await login(page, s.motion.email, s.password);
+    await page.goto('/app');
+    expect(await page.evaluate(() => document.documentElement.dataset.layout)).toBe('2');
+    const row = page.locator('#article-list > .article-row').nth(1);
+    await expect(row).toBeVisible();
+    await settled(page);
+    await idle(page);
+    await clearTrace(page);
+    await page.evaluate(() => {
+      window.__inline = [];
+      const t0 = performance.now();
+      const step = () => {
+        const a = document.querySelector('#inline-article-detail-content article');
+        if (a) window.__inline.push(Number(getComputedStyle(a).opacity));
+        if (performance.now() - t0 < 2500) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+    await row.locator('[data-article-title]').click();
+    await expect.poll(() => presets(page).then((p) => p.join('\n'))).toContain('fade-up article');
+    await page.waitForTimeout(700);
+    const o = await page.evaluate(() => window.__inline);
+    expect(o.at(-1)).toBe(1);
+    expectNoFlash(o, 'inline article');
+  });
+});
+
+// ---- stage 2, touch: the swipe (CDP, Chromium only) -----------------------------------
+
+test.describe('stage 2, touch', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'touch swipe goes through CDP (Chromium only)');
+  test.beforeEach(async ({ page }) => { await page.addInitScript(recorder); });
+
+  async function phone(page) {
+    await login(page, s.motion.email, s.password);
+    await page.goto('/app');
+    const row = page.locator('#article-list > .article-row').nth(2);
+    await expect(row).toBeVisible();
+    await settled(page);
+    await idle(page);
+    const b = await row.boundingBox();
+    return { row, id: await row.getAttribute('id'), at: { x: Math.round(b.x + 40), y: Math.round(b.y + b.height / 2) } };
+  }
+
+  test('motion e2e: a swipe answers with swipe-commit past the threshold and swipe-snap on release', async ({ page }) => {
+    const { row, id, at } = await phone(page);
+    const cdp = await page.context().newCDPSession(page);
+    await clearRecorded(page);
+    // Short of the threshold: only the way back.
+    await touchDrag(cdp, at, 60);
+    await expect.poll(() => presets(page)).toEqual([`swipe-snap div#${id}.article-row`]);
+    await idle(page);
+    await clearRecorded(page);
+    await touchDrag(cdp, at, 160);
+    await expect(row.locator('[data-star-btn]')).toHaveAttribute('title', 'Remove star');
+    await settled(page);
+    await idle(page);
+    const trace = (await presets(page)).filter((t) => /^(swipe|star)/.test(t));
+    // The star's play waits for app.js's redraw in a microtask, so it may start after
+    // the snap: the set and the first entry are what the design fixes.
+    expect(trace[0], JSON.stringify(trace)).toBe('swipe-commit button');
+    expect([...trace].sort()).toEqual(['star-on button', `swipe-snap div#${id}.article-row`, 'swipe-commit button'].sort());
+    expect(await row.evaluate((el) => [el.style.transform, el.style.translate])).toEqual(['', '']);
+    await expect(page.locator('#rf-motion-layer > *')).toHaveCount(0);
+    expect((await recorded(page)).errors).toEqual([]);
+  });
+
+  test('motion e2e: a swipe interrupted during its snap leaves no translate', async ({ page }) => {
+    const { row, at: edge } = await phone(page);
+    // Mid-row: the row is still under this point while it slides back.
+    const at = { x: edge.x + 160, y: edge.y };
+    const cdp = await page.context().newCDPSession(page);
+    await row.evaluate((el) => {
+      window.__downs = [];
+      el.addEventListener('pointerdown', () => queueMicrotask(() => window.__downs.push({
+        before: window.__snapping, translate: getComputedStyle(el).translate, inline: el.style.translate,
+      })));
+      window.addEventListener('pointerdown', () => {
+        window.__snapping = el.getAnimations().some((a) => a.playState === 'running' && a.effect.getKeyframes().some((k) => 'translate' in k));
+      }, true);
+    });
+    await touchDrag(cdp, at, 70);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await expect.poll(() => page.evaluate(() => window.__downs.length)).toBe(2);
+    const down = await page.evaluate(() => window.__downs.at(-1));
+    expect(down.before, `the snap was running: ${JSON.stringify(down)}`).toBe(true);
+    expect(['none', '0px'], JSON.stringify(down)).toContain(down.translate);
+    expect(down.inline).toBe('');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await settled(page);
+    await idle(page);
+    expect(await row.evaluate((el) => [el.style.transform, el.style.translate, getComputedStyle(el).translate])).toEqual(['', '', 'none']);
+  });
+
+  test('motion e2e: the bottom-bar star peaks inside the full-screen article, its particles above it', async ({ page }) => {
+    const { row } = await phone(page);
+    await row.tap();
+    await expect(page.locator('html')).toHaveClass(/mobile-detail-open/);
+    await settled(page);
+    await idle(page);
+    const star = page.locator('#article-detail .article-bottom-bar [data-bottom-star]');
+    await expect(star).toBeVisible();
+    await page.waitForTimeout(400);
+    await clearRecorded(page);
+    await star.tap();
+    await expect.poll(() => presets(page)).toContain('star-on button');
+    const layer = await page.evaluate(() => {
+      const l = document.getElementById('rf-motion-layer');
+      return l && { spans: l.children.length, z: getComputedStyle(l).zIndex, detail: getComputedStyle(document.getElementById('article-detail')).zIndex };
+    });
+    expect(layer?.spans, JSON.stringify(layer)).toBe(6);
+    expect(Number(layer.z)).toBeGreaterThan(Number(layer.detail) || 0);
+    expect(await clippedAtPeak(star)).toEqual([]);
+    await settled(page);
+    await idle(page);
+    await expect(page.locator('#rf-motion-layer > *')).toHaveCount(0);
+  });
+});
+
+// The ancestors that cut their overflow and would cut the element scaled by 1.2.
+function clippedAtPeak(locator) {
+  return locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const dx = r.width * 0.1;
+    const dy = r.height * 0.1;
+    const out = [];
+    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const b = p.getBoundingClientRect();
+      if (r.left - dx < b.left || r.right + dx > b.right || r.top - dy < b.top || r.bottom + dy > b.bottom) {
+        out.push(`${window.__label(p)} cuts ${JSON.stringify({ star: [r.left, r.top, r.right, r.bottom], box: [b.left, b.top, b.right, b.bottom] })}`);
+      }
+    }
+    return out;
+  });
+}

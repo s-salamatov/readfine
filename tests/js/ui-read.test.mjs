@@ -252,6 +252,98 @@ test('read: swipe right stars, left marks read, vertical scroll does nothing, re
   });
 });
 
+// RFMotion.play as the layer offers it, recording the row's state at call time.
+function playRecorder(w) {
+  const calls = [];
+  w.RFMotion = {
+    play(name, el, opts) {
+      calls.push({
+        name, el, from: opts && opts.from,
+        armed: el.hasAttribute('data-rf-swipe'), transform: el.style.transform,
+      });
+      return null;
+    },
+  };
+  return calls;
+}
+
+function pointer(w, el, type, dx, dy = 0, pointerType = 'touch') {
+  el.dispatchEvent(new w.PointerEvent(type, {
+    pointerType, pointerId: 1, isPrimary: true, clientX: 100 + dx, clientY: 100 + dy, bubbles: true, cancelable: true,
+  }));
+}
+
+test('read: snap-back clears the row first, then plays swipe-snap with the drag distance', () => {
+  for (const [end, dx] of [['pointerup', 130], ['pointerup', -40], ['pointercancel', 60]]) {
+    const { w, row } = swipeRig();
+    const calls = playRecorder(w);
+    pointer(w, row, 'pointerdown', 0);
+    pointer(w, row, 'pointermove', dx);
+    assert.equal(calls.length, 0, 'nothing plays while the finger is down');
+    pointer(w, row, end, dx);
+    assert.equal(calls.length, 1, `${end} ${dx}`);
+    assert.equal(calls[0].name, 'swipe-snap');
+    assert.equal(calls[0].el, row);
+    assert.equal(calls[0].from, dx);
+    assert.equal(calls[0].armed, false, 'data-rf-swipe is already gone');
+    assert.equal(calls[0].transform, '', 'the inline transform is already gone');
+  }
+  // A tap moved nothing, so there is nothing to slide back.
+  const { w, row } = swipeRig();
+  const calls = playRecorder(w);
+  pointer(w, row, 'pointerdown', 0);
+  pointer(w, row, 'pointercancel', 0);
+  assert.equal(calls.length, 0);
+});
+
+test('read: without RFMotion or play the row is cleared at once and nothing throws', () => {
+  for (const motion of [undefined, {}, { animate() { throw new Error('not the way in any more'); } }]) {
+    const { w, row, got } = swipeRig();
+    const errors = [];
+    w.addEventListener('error', (e) => errors.push(e.message));
+    w.RFMotion = motion;
+    gesture(w, row, [[30, 0], [130, 0]]);
+    assert.deepEqual(errors, []);
+    assert.equal(got.stars, 1);
+    assert.equal(got.opens, 0);
+    assert.equal(row.hasAttribute('data-rf-swipe'), false);
+    assert.equal(row.style.transform, '');
+  }
+});
+
+test('read: rf:swipearmed fires once per crossing of the threshold, with the direction, never for a mouse or a vertical pan', () => {
+  // The row is 300 px wide: the threshold is 96 px.
+  const run = (moves, pointerType) => {
+    const { w, row } = swipeRig();
+    const seen = [];
+    w.document.addEventListener('rf:swipearmed', (e) => {
+      assert.equal(e.target, row, 'dispatched on the row, and it bubbles');
+      seen.push([e.detail.dir, moves[step][0]]);
+    });
+    let step = 0;
+    pointer(w, row, 'pointerdown', 0, 0, pointerType);
+    for (; step < moves.length; step++) pointer(w, row, 'pointermove', moves[step][0], moves[step][1], pointerType);
+    pointer(w, row, 'pointerup', moves[moves.length - 1][0], 0, pointerType);
+    return seen;
+  };
+  assert.deepEqual(run([[40, 0], [95, 0], [96, 0], [130, 0], [96, 0], [95, 0], [60, 0], [110, 0]]),
+    [['right', 96], ['right', 110]]);
+  assert.deepEqual(run([[-40, 0], [-100, 0], [-140, 0]]), [['left', -100]]);
+  assert.deepEqual(run([[120, 0]]), [['right', 120]], 'the axis-locking move itself can arm');
+  assert.deepEqual(run([[120, 0]], 'mouse'), []);
+  assert.deepEqual(run([[4, 40], [150, 60]]), [], 'a vertical pan');
+  // A new gesture starts unarmed.
+  const { w, row } = swipeRig();
+  let count = 0;
+  row.addEventListener('rf:swipearmed', () => { count += 1; });
+  for (let i = 0; i < 2; i++) {
+    pointer(w, row, 'pointerdown', 0);
+    pointer(w, row, 'pointermove', 120);
+    pointer(w, row, 'pointercancel', 120);
+  }
+  assert.equal(count, 2);
+});
+
 test('read: View change reloads the list, chips go through RFPalette.goTo, skeleton waits 150 ms, progress follows scroll, archive shows Undo', async (t) => {
   await t.test('View change and chips', () => {
     const { w, seen } = load('<div id="article-list"><div data-rf-chips>'

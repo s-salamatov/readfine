@@ -23,13 +23,13 @@ Rules:
   extractor, a real one in the code. Regenerate with `--write` after a change and review
   the diff.
 
-## Ids (231)
+## Ids (234)
 
 | item | kind | consumers |
 |---|---|---|
 | `account-menu` | id | backend/tests/test_app_themes.py |
-| `account-menu-popover` | id | tests/e2e/shell.spec.mjs, tests/visual/gallery-pages.mjs |
-| `account-menu-trigger` | id | static/js/ui/shell.js, tests/e2e/shell.spec.mjs, tests/visual/gallery-pages.mjs |
+| `account-menu-popover` | id | tests/e2e/motion.spec.mjs, tests/e2e/shell.spec.mjs, tests/visual/gallery-pages.mjs |
+| `account-menu-trigger` | id | static/js/ui/shell.js, tests/e2e/motion.spec.mjs, tests/e2e/shell.spec.mjs, tests/visual/gallery-pages.mjs |
 | `actions` | id | static/js/filter-edit.js, tests/e2e/settings.spec.mjs |
 | `add-action` | id | static/js/filter-edit.js, tests/e2e/settings.spec.mjs |
 | `add-condition` | id | static/js/filter-edit.js, tests/e2e/settings.spec.mjs, tests/visual/key-screens.spec.mjs |
@@ -39,20 +39,20 @@ Rules:
 | `ai-error-panel` | id | backend/tests/test_settings_ai_stats.py |
 | `ai-panel-*` | id | backend/tests/test_article_redesign.py |
 | `ai-prompt-area` | id | tests/e2e/sources.spec.mjs |
-| `ai-summary-*` | id | backend/tests/test_ai_summary_context.py, backend/tests/test_article_redesign.py, backend/tests/test_readable_poll.py, backend/tests/test_sync_snapshots.py, static/js/app.js, tests/e2e/offline.spec.mjs, tests/js/offline-router.test.mjs |
+| `ai-summary-*` | id | backend/tests/test_ai_summary_context.py, backend/tests/test_article_redesign.py, backend/tests/test_readable_poll.py, backend/tests/test_sync_snapshots.py, static/js/app.js, tests/e2e/offline.spec.mjs, tests/js/motion-counters.test.mjs, tests/js/offline-router.test.mjs |
 | `ai_preference_auto_days` | id | backend/tests/test_assistant_profile.py, tests/e2e/assistant.spec.mjs |
 | `ai_preference_text` | id | backend/tests/test_assistant_profile.py, static/js/ui/assistant.js, tests/e2e/assistant.spec.mjs, tests/visual/gallery-pages.mjs |
 | `archive-btn-*` | id | tests/e2e/read.spec.mjs |
 | `article-content-*` | id | backend/tests/test_readable_poll.py, static/js/app.js |
-| `article-detail` | id | static/js/app.js, static/js/offline/page.js, static/js/ui/assistant.js, static/js/ui/read.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/offline-freshness.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-router.test.mjs, tests/js/story-overlay.test.mjs, tests/js/ui-read.test.mjs, tests/visual/gallery-pages.mjs |
+| `article-detail` | id | static/js/app.js, static/js/offline/page.js, static/js/ui/assistant.js, static/js/ui/motion-presets.js, static/js/ui/read.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline-freshness.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/app-motion.test.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/motion-css.test.mjs, tests/js/motion-detail-vt.test.mjs, tests/js/offline-router.test.mjs, tests/js/story-overlay.test.mjs, tests/js/ui-read.test.mjs, tests/visual/gallery-pages.mjs |
 | `article-detail-root` | id | static/js/ui/assistant.js, static/js/ui/read.js |
 | `article-labels-*` | id | backend/tests/test_list_view.py, tests/e2e/offline.spec.mjs, tests/js/offline-overlay.test.mjs |
 | `article-limit` | id | backend/tests/test_assistant_catchup.py, static/js/catchup.js |
-| `article-list` | id | backend/tests/test_list_view.py, static/js/app.js, static/js/ui/palette.js, static/js/ui/read.js, tests/e2e/assistant.spec.mjs, tests/e2e/instant-launch.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/mark-read-on-scroll.test.mjs, tests/js/offline-router.test.mjs, tests/js/ui-palette.test.mjs, tests/js/ui-read.test.mjs, tests/visual/gallery-pages.mjs |
+| `article-list` | id | backend/tests/test_list_view.py, static/js/app.js, static/js/ui/motion-presets.js, static/js/ui/palette.js, static/js/ui/read.js, tests/e2e/assistant.spec.mjs, tests/e2e/instant-launch.spec.mjs, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/mark-read-on-scroll.test.mjs, tests/js/motion-flip.test.mjs, tests/js/offline-router.test.mjs, tests/js/ui-palette.test.mjs, tests/js/ui-read.test.mjs, tests/visual/gallery-pages.mjs |
 | `article-list-cfg` | id | static/js/app.js |
 | `article-list-resizer` | id | static/js/app.js |
 | `article-menu-*` | id | backend/tests/test_article_filter_from_source.py, backend/tests/test_article_redesign.py, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs |
-| `article-row-*` | id | backend/tests/test_list_view.py, static/js/app.js, static/js/ui/read.js, tests/e2e/assistant.spec.mjs, tests/e2e/offline-freshness.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-router.test.mjs, tests/js/story-overlay.test.mjs, tests/js/ui-read.test.mjs |
+| `article-row-*` | id | backend/tests/test_list_view.py, static/js/app.js, static/js/ui/motion-presets.js, static/js/ui/read.js, tests/e2e/assistant.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline-freshness.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-router.test.mjs, tests/js/story-overlay.test.mjs, tests/js/ui-read.test.mjs |
 | `article-title-*` | id | backend/tests/test_readable_poll.py |
 | `assistant-catch-up` | id | backend/tests/test_assistant_catchup.py, static/js/catchup.js, tests/e2e/assistant.spec.mjs, tests/js/ui-assistant-catchup.test.mjs |
 | `assistant-catch-up-heading` | id | backend/tests/test_assistant_catchup.py |
@@ -105,6 +105,7 @@ Rules:
 | `feed-added-banner` | id | tests/js/ui-sources.test.mjs |
 | `feed-auth-pass` | id | static/js/app.js |
 | `feed-auth-user` | id | static/js/app.js |
+| `feed-badge-*` | id | static/js/ui/motion-presets.js, tests/js/motion-counters.test.mjs |
 | `feed-custom-title` | id | static/js/ui/sources.js, tests/js/ui-sources.test.mjs |
 | `feed-edit-content` | id | tests/e2e/admin-public.spec.mjs |
 | `feed-edit-overlay` | id | static/js/ui/admin.js, tests/e2e/admin-public.spec.mjs, tests/js/ui-admin.test.mjs |
@@ -140,22 +141,23 @@ Rules:
 | `header-save-name` | id | static/js/app.js |
 | `how-to-read` | id | backend/tests/test_restyle_admin_core.py, static/js/ui/admin.js, tests/js/ui-admin.test.mjs |
 | `inline-article-detail` | id | static/js/app.js |
-| `inline-article-detail-content` | id | static/js/app.js, static/js/offline/page.js, static/js/ui/read.js, static/js/ui/shell.js |
+| `inline-article-detail-content` | id | static/js/app.js, static/js/offline/page.js, static/js/ui/motion-presets.js, static/js/ui/read.js, static/js/ui/shell.js, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/js/motion-article.test.mjs |
 | `install-app-btn` | id | static/js/preferences.js |
 | `install-app-hint` | id | static/js/preferences.js |
 | `install-app-row` | id | static/js/preferences.js |
 | `install-app-title` | id | static/js/preferences.js |
+| `label-badge-*` | id | static/js/ui/motion-presets.js, tests/js/motion-counters.test.mjs |
 | `label-picker` | id | static/js/app.js, tests/e2e/offline.spec.mjs |
 | `labels-count` | id | backend/tests/test_settings_account.py, tests/e2e/settings.spec.mjs, tests/js/ui-pending.test.mjs |
 | `labels-list` | id | backend/tests/test_settings_account.py, tests/e2e/settings.spec.mjs |
 | `legal-section` | id | static/js/ui/admin.js, tests/e2e/admin-public.spec.mjs |
 | `legal-warning` | id | static/js/ui/admin.js |
 | `list-view-menu` | id | backend/tests/test_list_view.py |
-| `list-view-menu-popover` | id | tests/visual/gallery-pages.mjs |
-| `list-view-menu-trigger` | id | tests/visual/gallery-pages.mjs |
-| `mobile-detail-back-btn` | id | backend/tests/test_article_redesign.py, static/js/app.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/read.spec.mjs, tests/js/story-overlay.test.mjs |
+| `list-view-menu-popover` | id | tests/e2e/motion.spec.mjs, tests/visual/gallery-pages.mjs |
+| `list-view-menu-trigger` | id | tests/e2e/motion.spec.mjs, tests/visual/gallery-pages.mjs |
+| `mobile-detail-back-btn` | id | backend/tests/test_article_redesign.py, static/js/app.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/motion-vt.spec.mjs, tests/e2e/read.spec.mjs, tests/js/app-motion.test.mjs, tests/js/story-overlay.test.mjs |
 | `mobile-sidebar-backdrop` | id | static/js/ui/shell.js, tests/e2e/shell.spec.mjs |
-| `mobile-title-count` | id | static/js/app.js |
+| `mobile-title-count` | id | static/js/app.js, static/js/ui/motion-presets.js |
 | `mobile-title-edit` | id | static/js/app.js |
 | `mobile-title-quicklink` | id | static/js/app.js |
 | `mobile-title-text` | id | static/js/app.js |
@@ -176,7 +178,7 @@ Rules:
 | `rate-limits-overlay` | id | static/js/ui/admin.js, tests/js/ui-admin.test.mjs |
 | `read-btn-*` | id | backend/tests/test_sync_snapshots.py, static/js/app.js, tests/e2e/offline.spec.mjs |
 | `readable-poll-*` | id | backend/tests/test_readable_poll.py |
-| `reading-form` | id | backend/tests/test_settings_reading.py, tests/e2e/settings.spec.mjs |
+| `reading-form` | id | backend/tests/test_settings_reading.py, tests/e2e/motion.spec.mjs, tests/e2e/settings.spec.mjs |
 | `regex-hint` | id | static/js/filter-edit.js |
 | `registration_enabled` | id | tests/e2e/admin-public.spec.mjs |
 | `relevance-terms-status` | id | static/js/relevance-settings.js |
@@ -187,8 +189,9 @@ Rules:
 | `rf-briefing-sheet-body` | id | tests/e2e/assistant.spec.mjs, tests/js/ui-assistant-catchup.test.mjs |
 | `rf-briefing-sheet-title` | id | tests/js/ui-assistant-catchup.test.mjs |
 | `rf-list-skeleton` | id | backend/tests/test_list_view.py, static/js/ui/read.js |
-| `rf-palette` | id | static/js/app.js, static/js/ui/palette.js, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/ui-palette.test.mjs, tests/js/ui-shell.test.mjs |
-| `rf-palette-input` | id | static/js/ui/palette.js, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-palette.test.mjs |
+| `rf-motion-layer` | id | static/js/ui/motion-presets.js, static/js/ui/motion.js, tests/e2e/motion.spec.mjs, tests/visual/key-screens.spec.mjs |
+| `rf-palette` | id | static/js/app.js, static/js/ui/palette.js, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/ui-palette.test.mjs, tests/js/ui-shell.test.mjs |
+| `rf-palette-input` | id | static/js/ui/palette.js, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-palette.test.mjs |
 | `rf-palette-item-*` | id | tests/js/ui-palette.test.mjs |
 | `rf-palette-results` | id | static/js/ui/palette.js, tests/e2e/shell.spec.mjs, tests/js/ui-palette.test.mjs |
 | `rf-source-sheet` | id | static/js/ui/sources.js, tests/e2e/sources.spec.mjs, tests/js/ui-sources.test.mjs |
@@ -197,7 +200,7 @@ Rules:
 | `row-*` | id | tests/js/ui-sources.test.mjs |
 | `save-config-form` | id | backend/tests/test_assistant_catchup.py, static/js/catchup.js, tests/e2e/assistant.spec.mjs, tests/visual/gallery-pages.mjs |
 | `save-url-form` | id | tests/e2e/offline.spec.mjs |
-| `saved-count-*` | id | backend/tests/test_saved_searches.py |
+| `saved-count-*` | id | backend/tests/test_saved_searches.py, static/js/ui/motion-presets.js |
 | `saved-search-error` | id | static/js/app.js |
 | `saved-search-id` | id | static/js/app.js |
 | `saved-search-name` | id | static/js/app.js |
@@ -232,8 +235,8 @@ Rules:
 | `share-btn-*` | id | static/js/app.js, tests/js/offline-overlay.test.mjs |
 | `share-target-body` | id | static/js/share-target.js |
 | `share-target-saving` | id | static/js/share-target.js |
-| `shortcuts-dialog` | id | static/js/app.js, tests/e2e/shell.spec.mjs, tests/js/keyboard-shortcuts.test.mjs |
-| `sidebar` | id | static/js/app.js, static/js/ui/motion.js, static/js/ui/palette.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs |
+| `shortcuts-dialog` | id | static/js/app.js, tests/e2e/motion.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/keyboard-shortcuts.test.mjs |
+| `sidebar` | id | static/js/app.js, static/js/ui/motion-presets.js, static/js/ui/motion.js, static/js/ui/palette.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/motion-css.test.mjs |
 | `sidebar-chat-btn` | id | backend/tests/test_moved_pages.py, tests/visual/gallery-pages.mjs |
 | `sidebar-full` | id | static/js/app.js, static/js/ui/palette.js, static/js/ui/shell.js, tests/e2e/shell.spec.mjs, tests/js/ui-palette.test.mjs, tests/js/ui-shell.test.mjs |
 | `sidebar-scroll` | id | static/js/app.js, static/js/ui/shell.js |
@@ -243,15 +246,15 @@ Rules:
 | `sources-main` | id | backend/tests/test_sources_table.py, static/js/ui/sources.js |
 | `star-btn-*` | id | tests/e2e/offline.spec.mjs, tests/js/offline-router.test.mjs |
 | `stories` | id | backend/tests/test_settings_relevance.py |
-| `story-block-*` | id | static/js/app.js |
+| `story-block-*` | id | static/js/app.js, tests/e2e/motion-vt.spec.mjs |
 | `subscribe-folder-select` | id | backend/tests/test_sources_table.py, static/js/feeds-settings.js, tests/e2e/sources.spec.mjs, tests/js/sources-folders.test.mjs |
 | `t` | id | tests/js/motion-presets.test.mjs, tests/js/motion.test.mjs |
 | `tab-*` | id | static/js/feeds-settings.js |
-| `tab-bar` | id | static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/ui-shell.test.mjs |
+| `tab-bar` | id | static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/motion-css.test.mjs, tests/js/ui-shell.test.mjs |
 | `tab-feeds` | id | static/js/feeds-settings.js, static/js/ui/sources.js, tests/js/sources-folders.test.mjs |
 | `tab-stats` | id | static/js/feeds-settings.js, tests/e2e/sources.spec.mjs, tests/js/sources-folders.test.mjs |
 | `test-result` | id | static/js/filter-edit.js |
-| `toaster` | id | backend/tests/test_dev_ui.py, static/js/app.js, static/js/ui/toast.js, tests/e2e/admin-public.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-assistant-catchup.test.mjs, tests/js/ui-pending.test.mjs, tests/js/ui-toast.test.mjs |
+| `toaster` | id | backend/tests/test_dev_ui.py, static/js/app.js, static/js/ui/toast.js, tests/e2e/admin-public.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-assistant-catchup.test.mjs, tests/js/ui-pending.test.mjs, tests/js/ui-toast.test.mjs |
 | `token-name` | id | tests/e2e/settings.spec.mjs |
 | `tokens-list` | id | backend/tests/test_settings_account.py, tests/e2e/settings.spec.mjs |
 | `traffic-bars` | id | static/js/ui/admin.js, tests/e2e/admin-public.spec.mjs, tests/js/ui-admin.test.mjs |
@@ -259,30 +262,30 @@ Rules:
 | `traffic-readout` | id | static/js/ui/admin.js, tests/e2e/admin-public.spec.mjs, tests/js/ui-admin.test.mjs |
 | `ui-*` | id | backend/tests/test_dev_ui.py |
 
-## Data attributes (`data-*`) (236)
+## Data attributes (`data-*`) (242)
 
 | item | kind | consumers |
 |---|---|---|
-| `data-action` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/catchup.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-router.test.mjs, tests/js/ui-assistant-catchup.test.mjs, tests/js/ui-shell.test.mjs, tests/visual/gallery-pages.mjs |
+| `data-action` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/catchup.js, static/js/ui/shell.js, tests/e2e/assistant.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-router.test.mjs, tests/js/ui-assistant-catchup.test.mjs, tests/js/ui-shell.test.mjs, tests/visual/gallery-pages.mjs |
 | `data-align` | data | static/js/ui/toast.js, tests/js/ui-toast.test.mjs |
 | `data-alt` | data | static/js/app.js |
-| `data-archived-indicator` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/offline/overlay.js, tests/js/offline-overlay.test.mjs |
+| `data-archived-indicator` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, tests/js/offline-overlay.test.mjs |
 | `data-arm-timer` | data | static/js/app.js |
 | `data-armed` | data | static/js/app.js |
-| `data-article-id` | data | backend/tests/test_article_detail_share_contract.py, backend/tests/test_article_redesign.py, backend/tests/test_offline_drift.py, static/js/app.js, static/js/ui/assistant.js, static/js/ui/read.js, static/js/ui/shell.js, tests/e2e/instant-launch.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/js/check-dom-contract.test.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/visual/gallery-pages.mjs |
+| `data-article-id` | data | backend/tests/test_article_detail_share_contract.py, backend/tests/test_article_redesign.py, backend/tests/test_offline_drift.py, static/js/app.js, static/js/ui/assistant.js, static/js/ui/motion-presets.js, static/js/ui/read.js, static/js/ui/shell.js, tests/e2e/instant-launch.spec.mjs, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/js/check-dom-contract.test.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/motion-flip.test.mjs, tests/visual/gallery-pages.mjs |
 | `data-article-snippet` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/ui/read.js |
-| `data-article-title` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/ui/assistant.js, static/js/ui/read.js, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs, tests/js/ui-read.test.mjs |
-| `data-article-toolbar` | data | backend/tests/test_article_redesign.py, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs |
+| `data-article-title` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/ui/assistant.js, static/js/ui/read.js, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs, tests/js/ui-read.test.mjs |
+| `data-article-toolbar` | data | backend/tests/test_article_redesign.py, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs |
 | `data-auto-advance` | data | static/js/app.js |
-| `data-bottom-archive` | data | static/js/app.js, static/js/offline/overlay.js, tests/js/offline-overlay.test.mjs |
+| `data-bottom-archive` | data | static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, tests/js/offline-overlay.test.mjs |
 | `data-bottom-next` | data | static/js/app.js, tests/e2e/read.spec.mjs |
 | `data-bottom-read` | data | backend/tests/test_article_redesign.py, static/js/app.js, static/js/offline/overlay.js, tests/js/offline-overlay.test.mjs |
 | `data-bottom-share` | data | backend/tests/test_article_redesign.py, static/js/app.js |
-| `data-bottom-star` | data | static/js/app.js, static/js/offline/overlay.js, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs |
+| `data-bottom-star` | data | static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs |
 | `data-breakpoint` | data | backend/tests/test_ui_macros.py, static/js/ui/dialog.js |
 | `data-briefing-test` | data | static/js/catchup.js, tests/e2e/assistant.spec.mjs, tests/js/ui-assistant-catchup.test.mjs |
 | `data-briefing-test-ok` | data | backend/tests/test_assistant_catchup.py, static/js/catchup.js, tests/js/ui-assistant-catchup.test.mjs |
-| `data-bucket` | data | backend/tests/test_base_dark_controls.py, static/js/app.js, static/js/init.js, static/js/ui/shell.js, tests/js/keyboard-shortcuts.test.mjs, tests/js/story-overlay.test.mjs, tests/js/theme-bootstrap.test.mjs, tests/js/ui-shell.test.mjs |
+| `data-bucket` | data | backend/tests/test_base_dark_controls.py, static/js/app.js, static/js/init.js, static/js/ui/motion.js, static/js/ui/shell.js, tests/e2e/motion-vt.spec.mjs, tests/js/app-motion.test.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/story-overlay.test.mjs, tests/js/theme-bootstrap.test.mjs, tests/js/ui-shell.test.mjs |
 | `data-bucket-medium-max` | data | static/js/init.js |
 | `data-bucket-small-max` | data | static/js/init.js |
 | `data-catchup-bound` | data | static/js/catchup.js |
@@ -320,9 +323,9 @@ Rules:
 | `data-feeds-group` | data | backend/tests/test_restyle_admin_lists.py, static/js/ui/admin.js, tests/e2e/admin-public.spec.mjs, tests/js/ui-admin.test.mjs |
 | `data-force` | data | backend/tests/test_palette.py |
 | `data-group-mode` | data | static/js/ui/admin.js, tests/e2e/admin-public.spec.mjs |
-| `data-header-archive` | data | static/js/app.js, static/js/offline/overlay.js, static/js/ui/read.js, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-overlay.test.mjs, tests/js/ui-read.test.mjs |
+| `data-header-archive` | data | static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, static/js/ui/read.js, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-overlay.test.mjs, tests/js/ui-read.test.mjs |
 | `data-header-read` | data | static/js/app.js, static/js/offline/overlay.js, tests/e2e/offline.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-overlay.test.mjs |
-| `data-header-star` | data | static/js/app.js, static/js/offline/overlay.js, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-overlay.test.mjs, tests/js/offline-router.test.mjs, tests/js/story-overlay.test.mjs |
+| `data-header-star` | data | static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-overlay.test.mjs, tests/js/offline-router.test.mjs, tests/js/story-overlay.test.mjs |
 | `data-hl` | data | static/js/app.js |
 | `data-indicator` | data | tests/e2e/shell.spec.mjs |
 | `data-infobox` | data | backend/tests/test_service_readable.py |
@@ -330,14 +333,14 @@ Rules:
 | `data-initial-open` | data | static/js/ui/dialog.js |
 | `data-inline-retry` | data | static/js/app.js |
 | `data-insert-default` | data | static/js/app.js |
-| `data-is-read` | data | backend/tests/test_sync_snapshots.py, static/js/app.js, static/js/offline/overlay.js, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs, tests/js/offline-router.test.mjs |
+| `data-is-read` | data | backend/tests/test_sync_snapshots.py, static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/motion-state.test.mjs, tests/js/offline-overlay.test.mjs, tests/js/offline-router.test.mjs |
 | `data-label` | data | backend/tests/test_article_redesign.py, static/js/app.js, static/js/offline/overlay.js, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs, tests/js/offline-router.test.mjs |
 | `data-label-custom` | data | static/js/ai-settings.js |
 | `data-label-default` | data | static/js/ai-settings.js |
 | `data-label-trigger` | data | backend/tests/test_article_redesign.py, static/js/app.js, tests/e2e/offline.spec.mjs, tests/js/keyboard-shortcuts.test.mjs |
-| `data-layout` | data | static/js/app.js, static/js/init.js, static/js/ui/shell.js, tests/js/keyboard-shortcuts.test.mjs, tests/js/offline-page.test.mjs, tests/js/story-overlay.test.mjs, tests/js/ui-shell.test.mjs |
+| `data-layout` | data | static/js/app.js, static/js/init.js, static/js/ui/motion.js, static/js/ui/shell.js, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/js/app-motion.test.mjs, tests/js/keyboard-shortcuts.test.mjs, tests/js/motion-detail-vt.test.mjs, tests/js/offline-page.test.mjs, tests/js/story-overlay.test.mjs, tests/js/ui-shell.test.mjs |
 | `data-layout-bucket` | data | static/js/app.js |
-| `data-list-header` | data | backend/tests/test_list_view.py, backend/tests/test_offline_drift.py, static/js/app.js, tests/e2e/read.spec.mjs, tests/js/offline-router.test.mjs |
+| `data-list-header` | data | backend/tests/test_list_view.py, backend/tests/test_offline_drift.py, static/js/app.js, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs, tests/js/offline-router.test.mjs |
 | `data-list-title` | data | backend/tests/test_list_view.py, tests/js/offline-router.test.mjs |
 | `data-loading-target` | data | static/js/ai-settings.js, static/js/ui/assistant.js |
 | `data-loading-text` | data | static/js/ai-settings.js, static/js/ui/assistant.js |
@@ -346,16 +349,20 @@ Rules:
 | `data-menu-toggle` | data | backend/tests/test_article_redesign.py, static/js/app.js, tests/e2e/admin-public.spec.mjs |
 | `data-mobile-nav` | data | backend/tests/test_settings_shell.py, static/js/app.js, tests/e2e/settings.spec.mjs |
 | `data-mobile-nav-active` | data | backend/tests/test_settings_shell.py, static/js/app.js, tests/e2e/settings.spec.mjs |
-| `data-motion` | data | backend/tests/test_dev_ui.py, static/js/ui/motion.js, tests/js/motion-css.test.mjs, tests/js/motion.test.mjs |
-| `data-motion-done` | data | static/js/ui/motion.js, tests/js/motion.test.mjs |
+| `data-motion` | data | backend/tests/test_dev_ui.py, static/js/ui/motion-presets.js, static/js/ui/motion.js, tests/js/motion-article.test.mjs, tests/js/motion-css.test.mjs, tests/js/motion-enter.test.mjs, tests/js/motion.test.mjs |
+| `data-motion-count` | data | static/js/ui/motion-presets.js |
+| `data-motion-done` | data | static/js/ui/motion-presets.js, static/js/ui/motion.js, tests/js/motion-article.test.mjs, tests/js/motion-enter.test.mjs, tests/js/motion.test.mjs |
+| `data-motion-flip` | data | static/js/ui/motion-presets.js, tests/js/motion-flip.test.mjs |
 | `data-motion-press` | data | backend/tests/test_dev_ui.py, static/js/ui/motion.js |
+| `data-motion-skip` | data | static/js/ui/motion-presets.js, tests/js/motion-enter.test.mjs |
+| `data-motion-transition` | data | static/js/ui/motion-presets.js, static/js/ui/motion.js |
 | `data-nav-owner` | data | static/js/app.js |
 | `data-nav-title` | data | static/js/app.js |
 | `data-no-body` | data | static/js/app.js |
 | `data-notice-bar` | data | static/js/app.js |
 | `data-notice-bar-close` | data | static/js/app.js |
 | `data-open-original-empty` | data | static/js/app.js |
-| `data-open-story-member` | data | static/js/app.js, tests/js/story-overlay.test.mjs |
+| `data-open-story-member` | data | static/js/app.js, static/js/ui/motion.js, tests/e2e/motion-vt.spec.mjs, tests/js/app-motion.test.mjs, tests/js/motion-detail-vt.test.mjs, tests/js/story-overlay.test.mjs |
 | `data-orig-class` | data | static/js/app.js |
 | `data-orig-text` | data | static/js/app.js |
 | `data-phase` | data | static/js/filter-edit.js |
@@ -371,9 +378,9 @@ Rules:
 | `data-rf-chips` | data | backend/tests/test_list_view.py, backend/tests/test_offline_drift.py, tests/js/offline-router.test.mjs |
 | `data-rf-close` | data | backend/tests/test_restyle_admin_core.py, backend/tests/test_restyle_admin_lists.py, static/js/ui/dialog.js |
 | `data-rf-db` | data | static/js/offline/boot.js, tests/js/offline-boot.test.mjs |
-| `data-rf-delete` | data | backend/tests/test_settings_account.py, backend/tests/test_settings_relevance.py, static/js/ui/pending.js, static/js/ui/sources.js, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-pending.test.mjs, tests/js/ui-sources.test.mjs |
+| `data-rf-delete` | data | backend/tests/test_settings_account.py, backend/tests/test_settings_relevance.py, static/js/ui/motion-presets.js, static/js/ui/pending.js, static/js/ui/sources.js, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-pending.test.mjs, tests/js/ui-sources.test.mjs |
 | `data-rf-delete-account` | data | backend/tests/test_delete_account.py, backend/tests/test_settings_account.py, static/js/offline/boot.js |
-| `data-rf-delete-key` | data | backend/tests/test_settings_account.py, backend/tests/test_settings_relevance.py, backend/tests/test_sources_table.py, static/js/ui/pending.js, static/js/ui/sources.js, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs |
+| `data-rf-delete-key` | data | backend/tests/test_settings_account.py, backend/tests/test_settings_relevance.py, backend/tests/test_sources_table.py, static/js/ui/motion-presets.js, static/js/ui/pending.js, static/js/ui/sources.js, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs |
 | `data-rf-delete-label` | data | backend/tests/test_sources_table.py, static/js/ui/pending.js, tests/js/ui-pending.test.mjs |
 | `data-rf-diag-action` | data | static/js/offline/diagnostics.js, tests/e2e/offline.spec.mjs, tests/js/offline-diagnostics.test.mjs |
 | `data-rf-diag-launch` | data | static/js/offline/diagnostics.js |
@@ -390,7 +397,7 @@ Rules:
 | `data-rf-logout-dialog` | data | static/js/offline/page.js, tests/e2e/offline.spec.mjs, tests/js/offline-logout.test.mjs |
 | `data-rf-logout-native` | data | static/js/offline/page.js |
 | `data-rf-logout-note` | data | tests/js/offline-logout.test.mjs |
-| `data-rf-motion-trace` | data | static/js/ui/motion.js, tests/js/motion-presets.test.mjs |
+| `data-rf-motion-trace` | data | static/js/ui/motion.js, tests/e2e/motion-helpers.mjs, tests/e2e/read.spec.mjs, tests/js/motion-presets.test.mjs |
 | `data-rf-name` | data | backend/tests/test_offline_page_shell.py, static/js/offline/page.js |
 | `data-rf-nav` | data | backend/tests/test_palette.py, static/js/ui/motion.js, static/js/ui/palette.js, static/js/ui/read.js, tests/js/offline-router.test.mjs, tests/js/ui-read.test.mjs |
 | `data-rf-needs-connection` | data | static/js/ui/assistant.js, static/js/ui/palette.js, static/js/ui/read.js |
@@ -452,11 +459,13 @@ Rules:
 | `data-rf-unread-classes` | data | static/js/offline/overlay.js |
 | `data-rf-user` | data | backend/tests/test_offline_page_shell.py, static/js/offline/boot.js, static/js/offline/db.js, static/js/offline/diagnostics.js, static/js/offline/page.js, tests/e2e/instant-launch.spec.mjs, tests/e2e/offline.spec.mjs, tests/js/offline-boot.test.mjs, tests/js/offline-logout.test.mjs, tests/js/offline-mirror.test.mjs |
 | `data-rf-view` | data | backend/tests/test_list_view.py, tests/js/offline-router.test.mjs |
+| `data-rf-vt` | data | static/js/ui/motion.js, tests/e2e/motion-helpers.mjs, tests/e2e/motion-vt.spec.mjs, tests/js/motion-css.test.mjs, tests/js/motion-detail-vt.test.mjs, tests/js/motion-vt.test.mjs, tests/js/motion.test.mjs |
+| `data-rf-vt-leaving` | data | static/js/ui/motion.js, tests/js/motion-css.test.mjs, tests/js/motion-vt.test.mjs |
 | `data-role` | data | static/js/ui/assistant.js |
 | `data-save-search-area` | data | static/js/app.js, tests/js/offline-drift/adapters.mjs |
 | `data-save-search-form` | data | static/js/app.js, tests/js/offline-drift/adapters.mjs |
 | `data-saved` | data | static/js/filter-edit.js, static/js/relevance-settings.js |
-| `data-saved-count` | data | backend/tests/test_saved_searches.py, static/js/app.js |
+| `data-saved-count` | data | backend/tests/test_saved_searches.py, static/js/app.js, static/js/ui/motion-presets.js |
 | `data-saved-id` | data | static/js/app.js |
 | `data-saved-ref` | data | static/js/app.js |
 | `data-saved-search-id` | data | static/js/app.js |
@@ -475,7 +484,7 @@ Rules:
 | `data-size` | data | backend/tests/test_restyle_landing.py, backend/tests/test_ui_macros.py |
 | `data-slot` | data | static/js/ai-settings.js |
 | `data-small` | data | static/js/app.js |
-| `data-star-btn` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/offline/overlay.js, static/js/ui/read.js, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs, tests/js/ui-read.test.mjs |
+| `data-star-btn` | data | backend/tests/test_list_view.py, static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, static/js/ui/read.js, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs, tests/js/offline-overlay.test.mjs, tests/js/ui-read.test.mjs |
 | `data-stop-propagation` | data | static/js/app.js |
 | `data-story-caret` | data | static/js/app.js |
 | `data-story-member` | data | static/js/app.js, tests/js/story-overlay.test.mjs |
@@ -498,9 +507,9 @@ Rules:
 | `data-video-playing` | data | static/js/app.js |
 | `data-video-provider` | data | backend/tests/test_video.py, static/js/app.js |
 | `data-video-ready` | data | static/js/app.js |
-| `data-view-unread-count` | data | static/js/app.js, tests/js/offline-router.test.mjs |
+| `data-view-unread-count` | data | static/js/app.js, static/js/ui/motion-presets.js, tests/js/motion-counters.test.mjs, tests/js/motion-css.test.mjs, tests/js/offline-router.test.mjs |
 
-## Classes (84)
+## Classes (86)
 
 | item | kind | consumers |
 |---|---|---|
@@ -508,16 +517,17 @@ Rules:
 | `action-type-select` | class | static/js/filter-edit.js |
 | `active` | class | static/js/app.js |
 | `ai-error-badge` | class | static/js/app.js |
+| `ai-loading-indicator` | class | static/js/ui/motion-presets.js |
 | `alert` | class | backend/tests/test_assistant_catchup.py, backend/tests/test_assistant_chat.py, backend/tests/test_moved_pages.py, static/js/catchup.js, tests/e2e/assistant.spec.mjs |
 | `animate-chat-bounce` | class | tests/js/ui-assistant.test.mjs, tests/visual/gallery-pages.mjs |
 | `apply-cancel` | class | static/js/app.js |
 | `apply-preview` | class | static/js/app.js |
 | `article-active` | class | static/js/app.js |
 | `article-body` | class | backend/tests/test_sync_snapshots.py, static/js/app.js, tests/js/offline-router.test.mjs |
-| `article-bottom-bar` | class | backend/tests/test_article_redesign.py, static/js/app.js, tests/e2e/read.spec.mjs |
+| `article-bottom-bar` | class | backend/tests/test_article_redesign.py, static/js/app.js, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs |
 | `article-detail-title-row` | class | backend/tests/test_article_redesign.py, static/js/app.js, tests/e2e/read.spec.mjs |
 | `article-list-loading` | class | static/js/ui/read.js, tests/js/ui-read.test.mjs |
-| `article-row` | class | backend/tests/test_offline_drift.py, static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion.js, static/js/ui/read.js, tests/e2e/assistant.spec.mjs, tests/e2e/read.spec.mjs, tests/js/mark-read-on-scroll.test.mjs, tests/visual/gallery-pages.mjs |
+| `article-row` | class | backend/tests/test_offline_drift.py, static/js/app.js, static/js/offline/overlay.js, static/js/ui/motion-presets.js, static/js/ui/motion.js, static/js/ui/read.js, tests/e2e/assistant.spec.mjs, tests/e2e/motion-helpers.mjs, tests/e2e/motion-vt.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs, tests/js/mark-read-on-scroll.test.mjs, tests/js/motion-flip.test.mjs, tests/visual/gallery-pages.mjs |
 | `btn` | class | backend/tests/test_restyle_admin_lists.py, backend/tests/test_restyle_auth_pages.py, tests/js/ui-toast.test.mjs |
 | `card` | class | backend/tests/test_restyle_auth_pages.py, backend/tests/test_settings_account.py, backend/tests/test_settings_ai_stats.py, tests/e2e/admin-public.spec.mjs |
 | `collapse-toggle` | class | static/js/app.js, static/js/ui/shell.js |
@@ -525,7 +535,7 @@ Rules:
 | `collapsible` | class | static/js/app.js, static/js/ui/shell.js |
 | `color-custom-input` | class | backend/tests/test_label_palette.py, backend/tests/test_settings_account.py, static/js/app.js |
 | `color-custom-preview` | class | backend/tests/test_label_palette.py, backend/tests/test_settings_account.py, static/js/app.js |
-| `color-swatch` | class | backend/tests/test_label_palette.py, backend/tests/test_settings_account.py, static/js/app.js, tests/js/ui-shell.test.mjs |
+| `color-swatch` | class | backend/tests/test_label_palette.py, backend/tests/test_settings_account.py, static/js/app.js, tests/e2e/motion.spec.mjs, tests/js/ui-shell.test.mjs |
 | `color-swatch-group` | class | backend/tests/test_settings_account.py, static/js/app.js |
 | `command` | class | static/js/ui/palette.js, static/js/ui/shell.js |
 | `cond-hint` | class | static/js/filter-edit.js |
@@ -541,11 +551,11 @@ Rules:
 | `example` | class | tests/js/ui-sources.test.mjs |
 | `feed-nav-row` | class | static/js/app.js |
 | `flex-1` | class | static/js/app.js, tests/e2e/shell.spec.mjs |
-| `hidden` | class | static/js/app.js |
-| `htmx-added` | class | tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs |
-| `htmx-request` | class | tests/e2e/admin-public.spec.mjs, tests/e2e/assistant.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs |
-| `htmx-settling` | class | tests/e2e/admin-public.spec.mjs, tests/e2e/assistant.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs |
-| `htmx-swapping` | class | tests/e2e/admin-public.spec.mjs, tests/e2e/assistant.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs |
+| `hidden` | class | static/js/app.js, tests/js/motion-article.test.mjs, tests/js/motion-counters.test.mjs, tests/js/motion-enter.test.mjs, tests/js/motion-flip.test.mjs, tests/js/motion-state.test.mjs |
+| `htmx-added` | class | tests/e2e/motion-helpers.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/js/motion-counters.test.mjs |
+| `htmx-request` | class | tests/e2e/admin-public.spec.mjs, tests/e2e/assistant.spec.mjs, tests/e2e/motion-helpers.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs |
+| `htmx-settling` | class | tests/e2e/admin-public.spec.mjs, tests/e2e/assistant.spec.mjs, tests/e2e/motion-helpers.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs |
+| `htmx-swapping` | class | tests/e2e/admin-public.spec.mjs, tests/e2e/assistant.spec.mjs, tests/e2e/motion-helpers.mjs, tests/e2e/motion.spec.mjs, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/sources.spec.mjs |
 | `inline-expanded` | class | static/js/app.js |
 | `label-edit-cancel` | class | static/js/app.js |
 | `label-edit-panel` | class | static/js/app.js |
@@ -553,7 +563,7 @@ Rules:
 | `label-item-cb` | class | static/js/catchup.js, static/js/label-selector.js, tests/e2e/assistant.spec.mjs |
 | `label-select` | class | static/js/filter-edit.js |
 | `label-selector` | class | static/js/label-selector.js |
-| `mark-read-badge` | class | static/js/app.js, tests/e2e/offline.spec.mjs |
+| `mark-read-badge` | class | static/js/app.js, static/js/ui/motion-presets.js, tests/e2e/offline.spec.mjs, tests/js/motion-counters.test.mjs |
 | `mark-read-row` | class | static/js/app.js, static/js/ui/shell.js, tests/e2e/offline.spec.mjs |
 | `nav-item` | class | static/js/app.js, static/js/ui/palette.js, static/js/ui/shell.js, tests/e2e/offline.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/shell.spec.mjs, tests/js/ui-shell.test.mjs |
 | `overflow-x-auto` | class | backend/tests/test_restyle_admin_lists.py, static/js/app.js |
@@ -569,6 +579,7 @@ Rules:
 | `rf-sources-form` | class | backend/tests/test_sources_forms.py |
 | `rf-sources-table-scroll` | class | tests/e2e/sources.spec.mjs, tests/js/ui-sources.test.mjs |
 | `rf-sources-toolbar` | class | backend/tests/test_moved_pages.py |
+| `rf-unread-dot` | class | static/js/ui/motion-presets.js |
 | `rounded-full` | class | backend/tests/test_label_palette.py, static/js/app.js, tests/e2e/offline.spec.mjs |
 | `scope-item-cb` | class | static/js/catchup.js, static/js/scope-selector.js, tests/e2e/assistant.spec.mjs |
 | `scope-selector` | class | static/js/scope-selector.js |
@@ -580,10 +591,10 @@ Rules:
 | `sr-only` | class | backend/tests/test_restyle_admin_lists.py |
 | `swap-confirm` | class | backend/tests/test_settings_account.py, backend/tests/test_settings_relevance.py, static/js/app.js |
 | `switch` | class | static/js/ui/motion.js |
-| `tab-bar-item` | class | tests/e2e/shell.spec.mjs |
+| `tab-bar-item` | class | tests/e2e/motion.spec.mjs, tests/e2e/shell.spec.mjs |
 | `text-base` | class | static/js/offline/overlay.js |
 | `text-red-500` | class | backend/tests/test_article_redesign.py |
-| `toast` | class | static/js/app.js, tests/e2e/admin-public.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-toast.test.mjs |
+| `toast` | class | static/js/app.js, tests/e2e/admin-public.spec.mjs, tests/e2e/motion.spec.mjs, tests/e2e/read.spec.mjs, tests/e2e/settings.spec.mjs, tests/e2e/shell.spec.mjs, tests/e2e/sources.spec.mjs, tests/js/ui-toast.test.mjs |
 | `toast-content` | class | static/js/ui/toast.js, tests/js/ui-toast.test.mjs |
 | `toaster` | class | static/js/ui/dialog.js |
 | `touch-active` | class | static/js/app.js, static/js/ui/shell.js |
