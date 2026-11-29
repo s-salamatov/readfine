@@ -8,7 +8,8 @@ import { instrument, recorder, recorded, clearRecorded, presets, settled, idle }
 requireE2eDatabaseUrl(); // Reject an unsafe DSN at collection, before seeding.
 
 // Tall, so that whatever answers is on screen: the layer plays nothing out of view.
-test.use({ viewport: { width: 1280, height: 2000 } });
+// No worker: WebKit hands page.route() none of the requests of a controlled page.
+test.use({ viewport: { width: 1280, height: 2000 }, serviceWorkers: 'block' });
 
 let s;
 test.beforeEach(async ({ page }) => {

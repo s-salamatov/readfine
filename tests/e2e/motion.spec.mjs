@@ -653,7 +653,8 @@ test('motion e2e: navigating between screens cross-fades within --t-fast-max', a
 // ====================================================================================
 
 test.describe('stage 2', () => {
-  test.use({ viewport: { width: 1400, height: 1200 } });
+  // No worker: WebKit hands page.route() none of the requests of a controlled page.
+  test.use({ viewport: { width: 1400, height: 1200 }, serviceWorkers: 'block' });
   test.beforeEach(async ({ page }) => { await page.addInitScript(recorder); });
 
   // The toolbar's own "Remove from Saved" (the ··· menu has the same item).
