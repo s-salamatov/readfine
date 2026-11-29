@@ -57,15 +57,7 @@
     var row = header && (header.closest('tr') || header);
     if (row) {
       row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      if (window.RFMotion && !window.RFMotion.reduced()) {
-        var style = window.getComputedStyle(row);
-        var previous = row.style.backgroundColor;
-        window.RFMotion.animate(row, {
-          backgroundColor: [style.getPropertyValue('--rf-flash').trim(), style.getPropertyValue('--rf-flash-end').trim()],
-          duration: window.RFMotion.tokens.med,
-          onComplete: function () { row.style.backgroundColor = previous; },
-        });
-      }
+      if (window.RFMotion && typeof window.RFMotion.play === 'function') window.RFMotion.play('flash', row);
     }
     if (!document.activeElement || document.activeElement === document.body) {
       var arrow = document.getElementById('folder-move-up-' + state.moved) ||

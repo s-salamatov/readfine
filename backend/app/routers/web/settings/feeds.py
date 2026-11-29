@@ -82,14 +82,17 @@ _SHEET_TARGET = "rf-source-sheet-body"
 _SOURCE_HEADERS = {"Cache-Control": "no-store", "Vary": "HX-Target"}
 
 
-def _source_saved(request: Request, kind: str, message: str, redirect_url: str) -> Response:
+def _source_saved(request: Request, kind: str, message: str, redirect_url: str,
+                  source_id: int | None = None) -> Response:
     if request.headers.get("HX-Target") == _SHEET_TARGET:
+        # The id names the table row to flash once the table has refreshed.
+        changed = {"kind": kind} if source_id is None else {"kind": kind, "id": source_id}
         return Response(headers={
             **_SOURCE_HEADERS,
             "HX-Reswap": "none",
             "HX-Trigger": json.dumps({
                 "sidebarRefresh": True,
-                "rf:sourceschanged": {"kind": kind},
+                "rf:sourceschanged": changed,
                 "showToast": {"msg": message, "type": "ok"},
             }),
         })
@@ -272,7 +275,7 @@ async def settings_feeds_subscribe(
                              fetch_interval_min=fetch_interval_min)
         from urllib.parse import quote
         redirect_url = f"/sources?added={quote(uf.feed.title)}"
-        return _source_saved(request, "subscribe", "Source added.", redirect_url)
+        return _source_saved(request, "subscribe", "Source added.", redirect_url, uf.id)
     except FeedFetchError as e:
         error = str(e)
         if e.problem.kind == "transport":
@@ -564,7 +567,7 @@ async def settings_feed_update(
 
     await db.commit()
     kick_translations(db)
-    return _source_saved(request, "edit", "Source saved.", "/sources")
+    return _source_saved(request, "edit", "Source saved.", "/sources", uf.id)
 
 
 @router.delete("/sources/feeds/{user_feed_id}", response_class=HTMLResponse)

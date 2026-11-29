@@ -251,10 +251,10 @@ test('motion engine: every preset follows the five rules', async () => {
   const M = w.RFMotion;
   assert.ok(Object.isFrozen(M.presets));
   const names = Object.keys(M.presets);
-  assert.deepEqual(names.sort(), ['fade-up', 'fade-up-short', 'flash', 'list-enter', 'pop', 'press', 'press-soft']);
+  assert.deepEqual(names.sort(), ['attention-ring', 'confirm', 'fade-up', 'fade-up-short', 'flash', 'list-enter', 'pop', 'press', 'press-soft']);
 
-  // flash is the one CSS-class preset (its own test below); the rest run on the engine.
-  assert.deepEqual(names.filter((n) => M.presets[n].css), ['flash']);
+  // flash and the two rings are the CSS-class presets; the rest run on the engine.
+  assert.deepEqual(names.filter((n) => M.presets[n].css), ['attention-ring', 'confirm', 'flash']);
   for (const name of names.filter((n) => !M.presets[n].css)) {
     const spec = M.presets[name];
     assert.ok(!('exception' in spec), name + ' has no exception');

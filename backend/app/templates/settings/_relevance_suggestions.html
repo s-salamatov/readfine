@@ -30,7 +30,7 @@
   {% set ordered = sugg.adds + sugg.removes %}
   {% for group in [sugg.adds, sugg.removes] if group %}
   {% set offset = 0 if loop.first and sugg.adds else sugg.adds | length %}
-  <div class="flex flex-wrap gap-2{{ ' mt-2' if not loop.first }}">
+  <div class="flex flex-wrap gap-2{{ ' mt-2' if not loop.first }}" data-motion-flip>
     {% for x in group %}
     {% set add = x.kind == "add" %}
     {% set n = offset + loop.index %}

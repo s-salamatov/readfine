@@ -19,15 +19,14 @@
 // also seen when written with ?. (el?.animate(, enter?.() or with whitespace or line
 // breaks around the dot or the paren; it is reported at the line where the match starts.
 //
-// Inside motion.js: a persist key, commitStyles, transform keys (x, y, z, translateX…,
-// scaleX…, rotate*, skew*) and .animate( other than waapi.animate(. The legacy
-// RFMotion.animate code between `// rf-motion:legacy-animate start` and `… end`
-// (deleted in s4) is exempt from the key and .animate( rules, with at most one .animate(.
+// Inside motion.js, everywhere and with no exemption: a persist key, commitStyles,
+// transform keys (x, y, z, translateX…, scaleX…, rotate*, skew*) and .animate( other
+// than waapi.animate(.
 //
-// Inside motion-presets.js: the same persist, commitStyles and transform-key rules (no
-// legacy exemption), and every outside rule except those on play, enter, _layer and
-// aliases. All engine calls stay in motion.js, so anime.<name>(, window.anime, any waapi
-// and any .animate( are reported there too.
+// Inside motion-presets.js: the same persist, commitStyles and transform-key rules, and
+// every outside rule except those on play, enter, _layer and aliases. All engine calls
+// stay in motion.js, so anime.<name>(, window.anime, any waapi and any .animate( are
+// reported there too.
 //
 // Not seen: computed access (window['RFMotion'], m[name](…)), RFMotion handed on without
 // an = right before it (an argument, an object property, a || or ?: operand) and an alias
@@ -62,7 +61,6 @@ export const ALLOW = Object.freeze([
   { path: `${JS}/feeds-settings.js`, rule: 'rfmotion-play', names: ['flash'], reason: 'inv. 9: the moved-folder flash (s4)' },
   { path: `${T}/dev/ui.html`, rule: 'rfmotion-play', reason: 'inv. 9: the /dev/ui gallery Replay buttons' },
   { path: `${T}/dev/ui.html`, rule: 'rfmotion-enter', reason: 'inv. 9: the /dev/ui gallery' },
-  { path: `${JS}/feeds-settings.js`, rule: 'rfmotion-animate', max: 1, until: 's4', reason: 'transitional: the folder flash still uses RFMotion.animate' },
 ]);
 
 // A member access (. or ?.) and a call paren (( or ?.(), with any whitespace around them.
@@ -99,8 +97,6 @@ const PERSIST = /(?<![\w$])['"]?persist['"]?\s*:/g;
 const COMMIT = /\bcommitStyles\b/g;
 const TRANSFORM_KEY = /(?<=[{,]\s*)['"]?(?:x|y|z|translate[XYZ]|scale[XYZ]|rotate[\w$]*|skew[\w$]*)['"]?\s*:/g;
 const ENGINE_ANIMATE = re(String.raw`(?<!\bwaapi\s*\??)\.\s*animate${CALL}`);
-const FENCE_START = 'rf-motion:legacy-animate start';
-const FENCE_END = 'rf-motion:legacy-animate end';
 
 const blank = (s) => s.replace(/[^\n]/g, ' ');
 const normalise = (path) => path.split(sep).join('/').replace(/^\.\//, '');
@@ -230,24 +226,16 @@ function outsideHits(path, text, allow, push, rules = OUTSIDE) {
   if (path.startsWith(`${T}/`)) for (const m of text.matchAll(VT_ATTR)) push(m.index, 'data-rf-vt');
 }
 
-// persist, commitStyles and transform keys, in both homes; fenced(index) exempts a key.
-function styleHits(text, push, fenced = () => false) {
+// persist, commitStyles and transform keys, in both homes.
+function styleHits(text, push) {
   for (const m of text.matchAll(PERSIST)) push(m.index, 'persist');
   for (const m of text.matchAll(COMMIT)) push(m.index, 'commit-styles');
-  for (const m of text.matchAll(TRANSFORM_KEY)) if (!fenced(m.index)) push(m.index, 'transform-key');
+  for (const m of text.matchAll(TRANSFORM_KEY)) push(m.index, 'transform-key');
 }
 
-function engineHits(raw, text, push) {
-  const start = raw.indexOf(FENCE_START);
-  const end = start < 0 ? -1 : raw.indexOf(FENCE_END, start);
-  if (start >= 0 && end < 0) push(start, 'legacy-fence-unterminated');
-  const fenced = (i) => end >= 0 && i > start && i < end;
-  styleHits(text, push, fenced);
-  let inFence = 0;
-  for (const m of text.matchAll(ENGINE_ANIMATE)) {
-    if (fenced(m.index) && ++inFence <= 1) continue;
-    push(m.index, 'animate-call');
-  }
+function engineHits(text, push) {
+  styleHits(text, push);
+  for (const m of text.matchAll(ENGINE_ANIMATE)) push(m.index, 'animate-call');
 }
 
 export function motionCallHits(files, allow = ALLOW) {
@@ -258,7 +246,7 @@ export function motionCallHits(files, allow = ALLOW) {
     const found = [];
     const push = (index, rule) => found.push({ index, rule });
     if (path === MOTION) {
-      engineHits(file.text, text, push);
+      engineHits(text, push);
       for (const m of text.matchAll(SHELL_CALL)) push(m.index, 'shell-transition-outside');
     } else if (path === PRESETS) {
       styleHits(text, push);

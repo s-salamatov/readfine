@@ -14,6 +14,9 @@
 // change was already confirmed; if the newest change has failed by then, the control
 // shows it too. An older failure is ignored.
 //
+// Whenever a control is put back to a confirmed value, rf:settingreverted {field} is
+// dispatched on <body>, after the control shows that value; the motion layer answers it.
+//
 // Confirmed values are read on DOMContentLoaded and htmx:afterSwap (init); the
 // delegated change listener is bound once.
 (function () {
@@ -66,6 +69,9 @@
     if (control.type === 'checkbox') control.checked = value === 'true';
     else if (control.type === 'radio') group(control).forEach(function (r) { r.checked = r.value === value; });
     else control.value = value;
+    document.body.dispatchEvent(new CustomEvent('rf:settingreverted', {
+      bubbles: true, detail: { field: control.name },
+    }));
   }
 
   function record(control) {

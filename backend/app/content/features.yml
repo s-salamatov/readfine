@@ -123,7 +123,9 @@ categories:
           Dialogs, the command palette and sheets come in on a spring and sheets
           close at once; menus, toasts, tabs, folding sections, the label picker
           and the phone menu get a short entrance, and Undo after a delete brings
-          the row back with a fade and a flash.
+          the row back with a fade and a flash. A saved setting rings, a failed
+          save or a form error shakes, and the assistant, Catch me up and Sources
+          results arrive with a short animation.
           With reduced motion turned on in your system, that movement is off, and
           dialogs, sheets, menus and toasts open and close instantly.
       - title: Reading typography

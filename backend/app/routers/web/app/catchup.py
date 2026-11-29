@@ -158,13 +158,20 @@ async def htmx_catchup_estimate(
         filter_score_min=filter_score_min / 100 if filter_score_min is not None else None,
         collapsing=collapsing, exclude_hidden=exclude_hidden,
     )
+    count_html = f'{_number("count", count)} articles'
     if count > article_limit:
-        count_html = f'<span>{count} articles <span class="text-gray-400">({article_limit} will be used)</span></span>'
-    else:
-        count_html = f'<span>{count} articles</span>'
+        count_html += f' <span class="text-gray-400">({_number("used", article_limit)} will be used)</span>'
+    count_html = f'<span>{count_html}</span>'
 
     cost_html = await _cost_line(user, db, min(count, article_limit), include_snippet)
     return HTMLResponse(f'<div>{count_html}</div><div>{cost_html}</div>')
+
+
+def _number(name: str, value: int | str) -> str:
+    """One number of the estimate, in its own element: the motion layer pops it when a
+    re-estimate changes it. It reads every digit of the element and knows it by the id,
+    so a span holds one number only."""
+    return f'<span id="catchup-estimate-{name}" data-motion-count>{html_module.escape(str(value))}</span>'
 
 
 async def _cost_line(
@@ -197,8 +204,9 @@ async def _cost_line(
     est_note = " · model not in price list, approximated" if cost_estimated else ""
     from app.utils.formats import format_number
     return (
-        f'<span class="text-gray-500 text-sm">Estimated cost: ~${format_number(cost, 4)} '
-        f'<span class="text-gray-400">({effective_count} articles × {html_module.escape(model)}{est_note})</span></span>'
+        f'<span class="text-gray-500 text-sm">Estimated cost: {_number("cost", f"~${format_number(cost, 4)}")} '
+        f'<span class="text-gray-400">({_number("articles", effective_count)} articles × '
+        f'{html_module.escape(model)}{est_note})</span></span>'
     )
 
 

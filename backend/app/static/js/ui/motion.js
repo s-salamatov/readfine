@@ -11,6 +11,7 @@
 // motion-presets.js holds the other presets and their wiring. It talks to this file
 // only through play, definePreset and the layer-internal bridge RFMotion._layer. There
 // is no global htmx:afterSwap listener here: entrances on swaps are wired there.
+// anime.waapi is the one engine: there is no other animation path (springs only ease).
 // Under prefers-reduced-motion: reduce, in a hidden tab or without anime.waapi no
 // preset plays and nothing is written: the end state is already in the DOM.
 // Durations come from the motion tokens in styles/tokens.css; the View Transition cap
@@ -18,9 +19,11 @@
 //
 // Markup opts in with data-motion="fade-up|fade-up-short|pop|list-enter";
 // RFMotion.enter(root) plays each element once and marks it data-motion-done (the
-// /dev/ui gallery calls it). Nothing plays on first paint.
+// /dev/ui gallery calls it). These never play on first paint; data-motion="attention|flash"
+// are no entrances and do (motion-presets.js).
 // play() options of the presets here: fade-up and fade-up-short take dy (px, signed, at
-// most their own distance); list-enter takes items, and max and step (ms), each only
+// most their own distance) and dx (px, signed, bounded the same, 0 by default);
+// list-enter takes items, and max and step (ms), each only
 // below its stagger token.
 // data-motion-press="off|soft" tunes the press.
 (function () {
@@ -294,9 +297,12 @@
     publish();
   }
 
-  // The one CSS-class preset (the colour flash of styles/motion.css: anime cannot animate
-  // a CSS variable). Registered here only; definePreset takes no css presets.
+  // The CSS-class presets of styles/motion.css (the colour flash and the two rings:
+  // anime cannot animate a CSS variable, and a ring is paint only). Registered here only;
+  // definePreset takes no css presets.
   registry.flash = { keys: [], budget: tokens.slow, frequent: false, css: 'rf-flash' };
+  registry.confirm = { keys: [], budget: tokens.med, frequent: false, css: 'rf-confirm' };
+  registry['attention-ring'] = { keys: [], budget: tokens.fastMax, frequent: true, css: 'rf-attention-ring' };
   publish();
 
   function inView(el) {
@@ -307,12 +313,18 @@
     return r.bottom >= 0 && r.right >= 0 && r.top <= h && r.left <= w;
   }
 
-  // opts.dy: where it comes from, in px; a negative one is from above.
+  // opts.dy: where it comes from, in px; a negative one is from above. opts.dx: the same
+  // sideways, a positive one is from the right.
   function fadeUp(distance, duration) {
     return function (target, opts) {
       var dy = opts && opts.dy;
       if (!(typeof dy === 'number' && Math.abs(dy) <= distance)) dy = distance;
-      return [{ target: target, frames: { opacity: [0, REST], translate: ['0px ' + dy + 'px', REST] }, duration: duration }];
+      var dx = opts && opts.dx;
+      if (!(typeof dx === 'number' && Math.abs(dx) <= distance)) dx = 0;
+      return [{
+        target: target, duration: duration,
+        frames: { opacity: [0, REST], translate: [dx + 'px ' + dy + 'px', REST] },
+      }];
     };
   }
 
@@ -479,7 +491,8 @@
   // fire-and-forget press, nothing on release, never preventDefault (design §6.4.3).
   var PRESS = 'button, a[href], [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], '
     + '[role=tab], [role=option], summary, label.switch, [data-rf-open], [data-rf-nav], '
-    + '[hx-get]:not([hx-trigger]), [hx-post]:not([hx-trigger]), [hx-trigger="click"]';
+    + '[hx-get]:not([hx-trigger]), [hx-post]:not([hx-trigger]), [hx-trigger="click"], '
+    + 'label > input[type="radio"] + span'; // the visible face of a segmented radio
   var SOFT = '.article-row, #sidebar a, tr, [data-motion-press=soft]';
   var FIELD = 'input, textarea, select';
 
@@ -817,267 +830,9 @@
     return a.spring(opts);
   }
 
-  // rf-motion:legacy-animate start
-  //
-  // RFMotion.animate / RFMotion.stagger: the JS-engine path, kept with its contract
-  // until its last caller, feeds-settings.js, moves to RFMotion.play (s4), then
-  // removed. Under reduced motion (or without anime.js) the end state is set
-  // at once; every timing key is capped so the animation ends by --t-slow.
-
-  // Keys anime.js reads as timing or callbacks, never as animated properties.
-  var TIMING_KEYS = {
-    duration: 1, delay: 1, endDelay: 1, ease: 1, easing: 1, loop: 1, loopDelay: 1, alternate: 1,
-    reversed: 1, autoplay: 1, frameRate: 1, playbackRate: 1, playbackEase: 1,
-    composition: 1, modifier: 1, keyframes: 1,
-  };
-  var SEGMENT_KEYS = ['duration', 'delay', 'endDelay'];
-
-  // A timing value in ms for one target; junk and negatives count as 0.
-  function ms(v, self, args) {
-    var n = Number(typeof v === 'function' ? v.apply(self, args || []) : v);
-    return isFinite(n) && n > 0 ? n : 0;
-  }
-
-  function hasTiming(o) {
-    if (!isPlainObject(o)) return false;
-    for (var i = 0; i < SEGMENT_KEYS.length; i++) if (has(o, SEGMENT_KEYS[i])) return true;
-    return false;
-  }
-
-  // Caps the timing keys of `own` (in the order duration, delay, endDelay) into what
-  // `budget` leaves after the `fixed` values, which count but are not ours to change.
-  // Returns the capped keys: numbers when every input is static, functions otherwise.
-  function fit(own, fixed, budget) {
-    var keys = [];
-    var dynamic = false;
-    var i;
-    for (i = 0; i < SEGMENT_KEYS.length; i++) {
-      if (!has(own, SEGMENT_KEYS[i])) continue;
-      keys.push(SEGMENT_KEYS[i]);
-      if (typeof own[SEGMENT_KEYS[i]] === 'function') dynamic = true;
-    }
-    for (i = 0; i < fixed.length; i++) if (typeof fixed[i] === 'function') dynamic = true;
-    function alloc(self, args) {
-      var left = budget;
-      for (var j = 0; j < fixed.length; j++) left -= ms(fixed[j], self, args);
-      left = Math.max(0, left);
-      var out = {};
-      for (var k = 0; k < keys.length; k++) {
-        out[keys[k]] = Math.min(ms(own[keys[k]], self, args), left);
-        left -= out[keys[k]];
-      }
-      return out;
-    }
-    if (!dynamic) return alloc(null, []);
-    var result = {};
-    keys.forEach(function (key) {
-      result[key] = function () { return alloc(this, arguments)[key]; };
-    });
-    return result;
-  }
-
-  // A keyframe sequence (an array, or an object of percentage keys) whose frames carry
-  // their own delay / duration / endDelay: static values are scaled down together so
-  // that their sum fits `budget`, keeping their proportions; each function-valued one
-  // is capped at an equal share. Returns { frames: a copy, total: the capped sum (an
-  // upper bound) }, or null when no frame carries timing (plain value arrays).
-  function fitFrames(frames, budget) {
-    var keys = Object.keys(frames);
-    var count = 0;
-    var fnCount = 0;
-    var staticSum = 0;
-    keys.forEach(function (k) {
-      var f = frames[k];
-      if (!hasTiming(f)) return;
-      SEGMENT_KEYS.forEach(function (t) {
-        if (!has(f, t)) return;
-        count++;
-        if (typeof f[t] === 'function') fnCount++;
-        else staticSum += ms(f[t]);
-      });
-    });
-    if (!count) return null;
-    var share = budget / count;
-    var scale = staticSum > 0 ? Math.min(1, Math.max(0, budget - fnCount * share) / staticSum) : 1;
-    var out = Array.isArray(frames) ? frames.slice() : {};
-    keys.forEach(function (k) {
-      var f = frames[k];
-      if (!hasTiming(f)) { out[k] = f; return; }
-      var copy = {};
-      for (var p in f) if (has(f, p)) copy[p] = f[p];
-      SEGMENT_KEYS.forEach(function (t) {
-        if (!has(f, t)) return;
-        var v = f[t];
-        copy[t] = typeof v === 'function'
-          ? function () { return Math.min(ms(v, this, arguments), share); }
-          : Math.floor(ms(v) * scale);
-      });
-      out[k] = copy;
-    });
-    return { frames: out, total: Math.floor(staticSum * scale) + fnCount * share };
-  }
-
-  function isFrameList(v) {
-    if (!Array.isArray(v)) return false;
-    for (var i = 0; i < v.length; i++) if (hasTiming(v[i])) return true;
-    return false;
-  }
-
-  // The params anime gets: a copy with every timing key capped.
-  function capParams(params) {
-    var slow = tokens.slow;
-    var copy = {};
-    for (var key in params) if (has(params, key)) copy[key] = params[key];
-
-    // 1. The top-level duration, defaulting to --t-med.
-    var duration = fit({ duration: params.duration == null ? tokens.med : params.duration }, [], slow).duration;
-    copy.duration = duration;
-
-    // 2. Keyframe sequences (top-level keyframes and property keyframe arrays) fit in
-    //    what a static top-level delay leaves; they may run longer than duration.
-    var staticDelay = has(params, 'delay') && typeof params.delay !== 'function'
-      ? Math.min(ms(params.delay), Math.max(0, slow - ms(duration))) : 0;
-    var frameBudget = slow - staticDelay;
-    var framesTotal = 0;
-    for (key in copy) {
-      if (!has(copy, key)) continue;
-      var v = copy[key];
-      var isKeyframes = key === 'keyframes' && v !== null && typeof v === 'object';
-      if (!isKeyframes && (TIMING_KEYS[key] || !isFrameList(v))) continue;
-      var fitted = fitFrames(v, frameBudget);
-      if (!fitted) continue;
-      copy[key] = fitted.frames;
-      framesTotal = Math.max(framesTotal, fitted.total);
-    }
-
-    // 3. delay and endDelay take what the body (duration or the longest sequence) leaves.
-    var body = duration;
-    if (framesTotal > 0) {
-      body = typeof duration === 'function'
-        ? function () { return Math.max(ms(duration, this, arguments), framesTotal); }
-        : Math.max(duration, framesTotal);
-    }
-    var own = {};
-    if (has(params, 'delay')) own.delay = params.delay;
-    if (has(params, 'endDelay')) own.endDelay = params.endDelay;
-    var top = fit(own, [body], slow);
-    if (has(top, 'delay')) copy.delay = top.delay;
-    if (has(top, 'endDelay')) copy.endDelay = top.endDelay;
-
-    // 4. Per-property timing objects ({ to, duration, delay }) fit in what the
-    //    top-level values they inherit leave.
-    for (key in copy) {
-      if (!has(copy, key) || TIMING_KEYS[key] || !hasTiming(copy[key])) continue;
-      var prop = copy[key];
-      var fixed = [];
-      if (!has(prop, 'duration')) fixed.push(duration);
-      if (!has(prop, 'delay') && has(copy, 'delay')) fixed.push(copy.delay);
-      var capped = fit(prop, fixed, slow);
-      var inner = {};
-      for (var p in prop) if (has(prop, p)) inner[p] = prop[p];
-      for (p in capped) inner[p] = capped[p];
-      copy[key] = inner;
-    }
-    return copy;
-  }
-
-  // The value a property ends on: [from, to] -> to; { from, to } -> to.
-  function endValue(v) {
-    if (Array.isArray(v)) return v.length ? endValue(v[v.length - 1]) : undefined;
-    if (isPlainObject(v)) return 'to' in v ? endValue(v.to) : undefined;
-    return v;
-  }
-
-  function endState(params) {
-    var out = {};
-    for (var key in params) {
-      if (!has(params, key)) continue;
-      if (TIMING_KEYS[key] || /^on[A-Z]/.test(key)) continue;
-      var v = endValue(params[key]);
-      if (v !== undefined) out[key] = v;
-    }
-    return out;
-  }
-
-  function toElements(targets) {
-    if (!targets) return [];
-    if (typeof targets === 'string') return Array.prototype.slice.call(document.querySelectorAll(targets));
-    if (targets.nodeType === 1) return [targets];
-    if (typeof targets.length === 'number') {
-      var out = [];
-      for (var i = 0; i < targets.length; i++) out = out.concat(toElements(targets[i]));
-      return out;
-    }
-    return [];
-  }
-
-  var TRANSFORMS = {
-    x: ['translateX', 'px'], y: ['translateY', 'px'], translateX: ['translateX', 'px'],
-    translateY: ['translateY', 'px'], scale: ['scale', ''], scaleX: ['scaleX', ''],
-    scaleY: ['scaleY', ''], rotate: ['rotate', 'deg'],
-  };
-
-  // Without anime.js: write the end state straight onto each element's style.
-  function setStyles(targets, state) {
-    var els = toElements(targets);
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      var transform = [];
-      for (var key in state) {
-        var v = typeof state[key] === 'function' ? state[key](el, i, els.length) : state[key];
-        if (TRANSFORMS[key]) {
-          var unit = typeof v === 'number' ? TRANSFORMS[key][1] : '';
-          transform.push(TRANSFORMS[key][0] + '(' + v + unit + ')');
-        } else {
-          el.style[key] = String(v);
-        }
-      }
-      if (transform.length) el.style.transform = transform.join(' ');
-    }
-  }
-
-  // A settled stand-in for an anime.js animation. It resolves with undefined (never
-  // with itself), so `await` terminates.
-  function finished() {
-    var p = Promise.resolve();
-    function noop() { return api; }
-    var api = {
-      then: function (a, b) { return p.then(a, b); },
-      catch: function (b) { return p.catch(b); },
-      play: noop, pause: noop, resume: noop, restart: noop, complete: noop,
-      cancel: noop, revert: noop, seek: noop,
-      finished: p,
-    };
-    return api;
-  }
-
-  function animate(targets, params) {
-    params = params || {};
-    var a = anime();
-    if (reduced() || !a || typeof a.animate !== 'function') {
-      var state = endState(params);
-      if (a && a.utils && typeof a.utils.set === 'function') a.utils.set(targets, state);
-      else setStyles(targets, state);
-      if (typeof params.onComplete === 'function') {
-        try { params.onComplete(); } catch (e) { rethrow(e); }
-      }
-      return finished();
-    }
-    return a.animate(targets, capParams(params));
-  }
-
-  function stagger(value, opts) {
-    var a = anime();
-    if (reduced() || !a || typeof a.stagger !== 'function') return function () { return 0; };
-    return a.stagger(value, opts);
-  }
-  // rf-motion:legacy-animate end
-
   var api = {
     tokens: tokens,
     reduced: reduced,
-    animate: animate,
-    stagger: stagger,
     spring: spring,
     enter: enter,
     transition: transition,

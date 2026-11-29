@@ -653,7 +653,8 @@ test('motion e2e: navigating between screens cross-fades within --t-fast-max', a
 // ====================================================================================
 
 test.describe('stage 2', () => {
-  test.use({ viewport: { width: 1400, height: 1200 } });
+  // No worker: WebKit hands page.route() none of the requests of a controlled page.
+  test.use({ viewport: { width: 1400, height: 1200 }, serviceWorkers: 'block' });
   test.beforeEach(async ({ page }) => { await page.addInitScript(recorder); });
 
   // The toolbar's own "Remove from Saved" (the ··· menu has the same item).
@@ -695,7 +696,8 @@ test.describe('stage 2', () => {
 
   // Every recorded animation was on a connected, live element one frame after it began.
   function allAlive(anims, what) {
-    const dead = anims.filter((a) => a.alive === false);
+    // One that reached its end while connected is not dead: a slow frame let it end first.
+    const dead = anims.filter((a) => a.alive === false && !a.finished);
     expect.soft(dead.map((a) => `${a.tag}#${a.id} .${a.cls}`), `${what}: animations dead a frame later`).toEqual([]);
   }
 
@@ -714,7 +716,19 @@ test.describe('stage 2', () => {
     const LIST = 'section#article-list';
 
     // View switch: one cascade; at most 10 rows move, the rest in view are held.
-    let a = await action(page, 'view switch', () => feedLink(page).click(), `list-enter ${LIST}`);
+    // The list answer is held until the skeleton veil's animations have had their frame:
+    // the arriving list removes the veil.
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    await page.route(/\/htmx\/articles\?.*feed_id=/, async (route) => { await gate; await route.continue(); }, { times: 1 });
+    let a = await action(page, 'view switch', async () => {
+      await feedLink(page).click();
+      await expect.poll(() => page.evaluate(() => {
+        const veil = window.__rec.anims.filter((x) => x.el.closest('.article-list-loading'));
+        return veil.length > 0 && veil.every((x) => x.alive !== null);
+      }), { message: 'view switch: the veil animated while the list was held' }).toBe(true);
+      release();
+    }, `list-enter ${LIST}`);
     expect.soft(a.count(`list-enter ${LIST}`), 'view switch: one cascade').toBe(1);
     let { moving, held } = cascadeOf(a.anims);
     expect.soft(moving.length, 'view switch: moving rows').toBe(10);
@@ -821,7 +835,11 @@ test.describe('stage 2', () => {
     await page.evaluate(() => {
       window.__flash = [];
       const t = () => performance.now();
-      document.addEventListener('animationend', (e) => { if (e.animationName === 'rf-flash') window.__flash.push({ end: t() }); }, true);
+      document.addEventListener('animationend', (e) => { if (e.animationName === 'rf-flash') window.__flash.push({ end: t(), id: e.target.id }); }, true);
+      // Bubble phase: runs after the layer's listener on the element itself.
+      document.addEventListener('animationend', (e) => {
+        if (e.animationName === 'rf-flash') window.__flash.push({ after: t(), id: e.target.id, gone: !e.target.classList.contains('rf-flash') });
+      });
       new MutationObserver((records) => records.forEach((r) => {
         const had = /\brf-flash\b/.test(r.oldValue || '');
         const has = r.target.classList.contains('rf-flash');
@@ -834,12 +852,15 @@ test.describe('stage 2', () => {
       expect.soft(a.trace.filter((t) => t.startsWith('fade-up-short article')).length, `${key}: one article entrance`).toBe(1);
       expect.soft(a.trace.filter((t) => t.startsWith('flash div')).length, `${key}: one flash`).toBe(1);
       await expect.poll(() => page.evaluate(() => window.__flash.some((f) => f.off))).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__flash.some((f) => f.after)),
+        { message: `${key}: animationend rf-flash` }).toBe(true);
       const flash = await page.evaluate(() => window.__flash);
-      const on = flash.find((f) => f.on).on;
-      const end = flash.find((f) => f.end)?.end;
-      const off = flash.find((f) => f.off).off;
-      expect.soft(end, `${key}: animationend rf-flash ${JSON.stringify(flash)}`).toBeTruthy();
-      expect.soft(off - on, `${key}: removed on animationend, before the 800 ms timer`).toBeLessThan(790);
+      const after = flash.find((f) => f.after);
+      expect.soft(after.gone, `${key}: removed by the time animationend has passed the element`).toBe(true);
+      // Restarting the class writes the attribute twice, so 'on' may be logged twice.
+      const order = flash.filter((f) => f.id === after.id).map((f) => ['on', 'end', 'off'].find((k) => k in f))
+        .filter((k, i, all) => k && k !== all[i - 1]);
+      expect.soft(order, `${key}: removed on animationend ${JSON.stringify(flash)}`).toEqual(['on', 'end', 'off']);
       allAlive(a.anims, key);
     }
 

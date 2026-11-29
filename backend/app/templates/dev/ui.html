@@ -387,7 +387,8 @@
       {% for name in ["press", "press-soft", "fade-up", "fade-up-short", "pop", "list-enter",
                       "flash", "flip", "star-on", "star-off", "revert", "read-dot", "count-pop",
                       "swipe-snap", "swipe-commit", "busy-in",
-                      "panel-in", "menu-in", "toast-in", "sidebar-sheet"] %}
+                      "panel-in", "menu-in", "toast-in", "sidebar-sheet",
+                      "attention", "confirm"] %}
         <div class="flex flex-col items-start gap-2 text-sm">
           {{ button(label="Replay " ~ name, variant="ghost", size="sm", attrs={"data-ui-demo-play": name}) }}
           {% if name == "press-soft" %}
@@ -410,6 +411,8 @@
             <div data-ui-demo-target="{{ name }}" class="w-full rounded-md border border-border bg-popover px-3 py-2 text-popover-foreground shadow-lg">{{ name }}</div>
           {% elif name == "sidebar-sheet" %}
             <div data-ui-demo-target="{{ name }}" class="w-full rounded-md border border-border px-3 py-6">{{ name }}</div>
+          {% elif name == "attention" %}
+            {{ input(value=name ~ " field", attrs={"data-ui-demo-target": name, "aria-label": name ~ " demo field"}) }}
           {% elif name in ["flash", "busy-in"] %}
             <div data-ui-demo-target="{{ name }}" class="w-full rounded-md border border-border px-3 py-2">{{ name }} block</div>
           {% elif name == "read-dot" %}

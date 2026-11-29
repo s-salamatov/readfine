@@ -122,7 +122,7 @@ test('motion calls: anime, animate and view transitions outside motion.js are re
   assert.deepEqual(hits(MOTION, 'var a = window.anime; a.waapi.animate(el, { opacity: [0, 1] });'), []);
 });
 
-test('motion calls: motion.js keeps the engine rules, except inside the legacy fence', () => {
+test('motion calls: motion.js keeps the engine rules everywhere; a fence comment exempts nothing', () => {
   const engine = [
     "a.waapi.animate(el, { opacity: [0, 'none'] });", // 1 ok
     "a.waapi.animate(el, { persist: true });", // 2
@@ -155,26 +155,13 @@ test('motion calls: motion.js keeps the engine rules, except inside the legacy f
   ].join('\n');
   assert.deepEqual(rules(MOTION, chained), ['5 animate-call', '6 animate-call', '8 animate-call']);
   const fence = [
-    'var ok = 1;',
-    '  // rf-motion:legacy-animate start',
-    "  var TRANSFORMS = { x: ['translateX', 'px'], scaleX: ['scaleX', ''], rotate: ['rotate', 'deg'] };",
-    '  function animate(t, p) { return a.animate(t, p); }',
-    '  // rf-motion:legacy-animate end',
-  ];
-  assert.deepEqual(hits(MOTION, fence.join('\n')), []);
-  const second = [...fence.slice(0, 4), '  function again(t) { return a.animate(t, {}); }', fence[4]];
-  assert.deepEqual(rules(MOTION, second.join('\n')), ['5 animate-call']);
-  const secondChained = [...fence.slice(0, 4), '  function again(t) { return a?.animate?.(t, {}); }', fence[4]];
-  assert.deepEqual(rules(MOTION, secondChained.join('\n')), ['5 animate-call']);
-  // Outside the fence the same keys are reported; an unterminated fence exempts nothing.
-  assert.deepEqual(rules(MOTION, `${fence[2]}`), ['1 transform-key', '1 transform-key', '1 transform-key']);
-  assert.deepEqual(rules(MOTION, fence.slice(0, 4).join('\n')), [
-    '2 legacy-fence-unterminated',
-    '3 transform-key',
-    '3 transform-key',
-    '3 transform-key',
-    '4 animate-call',
-  ]);
+    '// rf-motion:legacy-animate start',
+    "var TRANSFORMS = { x: ['translateX', 'px'] };",
+    'function animate(t, p) { return a.animate(t, p); }',
+    '// rf-motion:legacy-animate end',
+  ].join('\n');
+  assert.deepEqual(rules(MOTION, fence), ['2 transform-key', '3 animate-call']);
+  assert.deepEqual(rules(MOTION, 'RFMotion.animate(el, {});'), ['1 animate-call']);
 });
 
 test('motion calls: the allow list holds its upper bounds', () => {
@@ -254,15 +241,14 @@ test('motion calls: transitional calls are bounded and data-rf-vt stays out of t
   assert.deepEqual(rules(`${JS}/ui/read.js`, 'RFMotion.animate(row, {});'), ['1 rfmotion-animate']);
   const play = "RFMotion.play('swipe-snap', row, { from: dx });";
   assert.deepEqual(rules(`${JS}/ui/read.js`, `${play}\n${play}`), ['2 rfmotion-play'], 'one swipe-snap call');
-  // feeds-settings.js keeps its one until s4.
+  // So did feeds-settings.js (s4): it plays flash, and no file may call the old path.
   const flash = 'window.RFMotion.animate(row, { duration: 1 });';
-  assert.deepEqual(rules(`${JS}/feeds-settings.js`, flash), []);
-  assert.deepEqual(rules(`${JS}/feeds-settings.js`, `${flash}\n${flash}`), ['2 rfmotion-animate']);
+  assert.deepEqual(rules(`${JS}/feeds-settings.js`, flash), ['1 rfmotion-animate']);
+  assert.deepEqual(rules(`${JS}/feeds-settings.js`, "window.RFMotion.play('flash', row);"), []);
   assert.deepEqual(rules(`${JS}/feeds-settings.js`, 'row.animate([], 1);'), ['1 animate-call']);
   assert.deepEqual(rules(`${JS}/ui/sources.js`, flash), ['1 rfmotion-animate']);
   for (const chained of ['window.RFMotion?.animate(row, {});', 'RFMotion.animate?.(row, {});', 'RFMotion ?. animate (row, {});']) {
-    assert.deepEqual(rules(`${JS}/feeds-settings.js`, chained), [], chained);
-    assert.deepEqual(rules(`${JS}/feeds-settings.js`, `${chained}\n${chained}`), ['2 rfmotion-animate'], chained);
+    assert.deepEqual(rules(`${JS}/feeds-settings.js`, chained), ['1 rfmotion-animate'], chained);
   }
   assert.deepEqual(rules(`${T}/base.html`, '<html lang="en">\n<body data-rf-vt>'), ['2 data-rf-vt']);
   assert.deepEqual(rules(`${T}/base.html`, '{# data-rf-vt is set by app.js #}\n<!-- data-rf-vt -->'), []);

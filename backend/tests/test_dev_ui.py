@@ -96,10 +96,14 @@ def test_gallery_replays_each_stage_preset(monkeypatch):
         "flash", "flip", "star-on", "star-off", "revert", "read-dot", "count-pop",
         "swipe-snap", "swipe-commit", "busy-in",
         "panel-in", "menu-in", "toast-in", "sidebar-sheet",
+        "attention", "confirm",
     ):
         assert re.search(r'<button[^>]*data-ui-demo-play="' + name + '"', section), name
         assert section.count(f'data-ui-demo-target="{name}"') == 1, name
     assert re.search(r'<button[^>]*data-ui-demo-target="press"', section)
+    # attention shakes a field, confirm rings a button: both bordered.
+    assert re.search(r'<input[^>]*class="input[^"]*"[^>]*data-ui-demo-target="attention"', section)
+    assert re.search(r'<button[^>]*data-variant="outline"[^>]*data-ui-demo-target="confirm"', section)
     soft = re.search(r'<div[^>]*data-ui-demo-target="press-soft"[^>]*>', section)
     assert soft and 'data-motion-press="soft"' in soft.group(0)
     # menu-in plays on the menu's items; none of these demos is a Basecoat component.
