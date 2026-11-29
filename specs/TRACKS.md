@@ -16,5 +16,5 @@
 <!-- arh-w-dev run:run-7429291d-8129-432b-beab-c61fff1112cd tracks:end -->
 <!-- arh-w-dev run:run-24209be3-a48b-4f12-a7a1-b7eb02530254 tracks:separator-lf -->
 <!-- arh-w-dev run:run-24209be3-a48b-4f12-a7a1-b7eb02530254 tracks:begin -->
-- [run-24209be3-a48b-4f12-a7a1-b7eb02530254](handoff-run-24209be3-a48b-4f12-a7a1-b7eb02530254.md) · active · 2026-11-28 · next: Resume completion with current approvals and evidence checks.
+- [run-24209be3-a48b-4f12-a7a1-b7eb02530254](handoff-run-24209be3-a48b-4f12-a7a1-b7eb02530254.md) · shelved · 2026-11-29 · next: Shelved: Motion done: s1 finalized in engine; s2-s4 shipped outside it (PR #11-#13, selfhost 9a903e9, deployed).. Resume = new run from the archived state
 <!-- arh-w-dev run:run-24209be3-a48b-4f12-a7a1-b7eb02530254 tracks:end -->
