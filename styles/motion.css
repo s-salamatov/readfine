@@ -194,10 +194,13 @@
 }
 
 /* The rings: a saved change in --rf-ok, a reverted one or a form error in --destructive.
-   box-shadow paints around the element and moves nothing. */
+   box-shadow paints around the element and moves nothing. The face of a segmented radio
+   fills a box that clips (overflow-hidden), so there the ring is drawn inside it. */
+.sr-only + * { --rf-ring: inset; }
+
 @keyframes rf-confirm {
-  from { box-shadow: 0 0 0 3px var(--rf-ok); }
-  to { box-shadow: 0 0 0 3px transparent; }
+  from { box-shadow: var(--rf-ring, ) 0 0 0 3px var(--rf-ok); }
+  to { box-shadow: var(--rf-ring, ) 0 0 0 3px transparent; }
 }
 
 .rf-confirm {
@@ -205,8 +208,8 @@
 }
 
 @keyframes rf-attention-ring {
-  from { box-shadow: 0 0 0 3px var(--destructive); }
-  to { box-shadow: 0 0 0 3px transparent; }
+  from { box-shadow: var(--rf-ring, ) 0 0 0 3px var(--destructive); }
+  to { box-shadow: var(--rf-ring, ) 0 0 0 3px transparent; }
 }
 
 .rf-attention-ring {

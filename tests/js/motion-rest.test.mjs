@@ -16,6 +16,11 @@ import { JSDOM } from 'jsdom';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const JS = path.join(ROOT, 'backend', 'app', 'static', 'js');
 const wait = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+// Polls the condition: under load a fixed sleep may end before, or long after, it.
+async function until(condition, what) {
+  for (let i = 0; i < 1000 && !condition(); i++) await wait(10);
+  assert.ok(condition(), what);
+}
 
 async function load(t, body, { reduced = false } = {}) {
   const dom = new JSDOM('<!doctype html><html data-rf-motion-trace><head></head><body>' + body + '</body></html>',
@@ -162,18 +167,21 @@ test('motion rest: a saved setting rings its visible face once, a reverted one g
   t.$('light-face').dispatchEvent(new t.w.MouseEvent('pointerdown', { bubbles: true }));
   assert.deepEqual(t.played({ presses: true }), ['press light-face']);
 
+  const rung = () => t.w.RFMotion.trace.some((p) => p.name === 'confirm');
   t.fire('relevance-terms-saved', {});
-  await wait(200);
+  await until(rung, 'rung with nothing to swap');
   assert.deepEqual(t.played(), ['confirm relevance_terms'], 'with nothing to swap');
   // The real order: the event, then the list swapped in out of band.
   const old = t.$('relevance_terms');
   t.$('chip').click();
   await t.reply('<textarea id="relevance_terms" hx-swap-oob="true">a, b</textarea>',
     { 'HX-Trigger': 'relevance-terms-saved' });
-  await wait(200);
-  assert.deepEqual(t.played(), ['confirm relevance_terms'], 'once');
-  assert.notEqual(t.$('relevance_terms'), old);
+  await until(() => rung() && t.$('relevance_terms') !== old, 'rung after the swap');
+  // Read at once: the layer's safety timer takes the class off later.
   assert.ok(t.$('relevance_terms').classList.contains('rf-confirm'), 'on the new list, kept past the settle');
+  // Past the fallback timer, which was set first and so has fired by now: one ring only.
+  await wait(t.w.RFMotion.tokens.fast + 50);
+  assert.deepEqual(t.played(), ['confirm relevance_terms'], 'once');
 
   const red = await load(tc, SETTINGS, { reduced: true });
   red.fire('rf:settingsaved', { field: 'sw' });

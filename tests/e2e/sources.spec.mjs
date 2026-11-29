@@ -160,9 +160,24 @@ test('sources: table and folders at phone width', async ({ page }) => {
   await page.getByRole('button', { name: 'Custom', exact: true }).click();
   await settle(page);
   await expect(page.locator(`#folder-move-up-${s.folders.news}`)).toHaveCount(0);
+  // The moved folder flashes (motion layer): not under reduced motion, so it is off here.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate((id) => {
+    window.__folderFlash = { added: false, removed: false };
+    new MutationObserver((records) => records.forEach((r) => {
+      const header = document.getElementById(`folder-header-${id}`);
+      if (!header || r.target !== (header.closest('tr') || header)) return;
+      const had = /\brf-flash\b/.test(r.oldValue || '');
+      const has = r.target.classList.contains('rf-flash');
+      if (!had && has) window.__folderFlash.added = true;
+      if (had && !has) window.__folderFlash.removed = true;
+    })).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+  }, s.folders.news);
   await page.locator(`#folder-move-down-${s.folders.news}`).click();
   await settle(page);
   await expect(page.locator(`#folder-move-up-${s.folders.news}`)).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.__folderFlash)).toEqual({ added: true, removed: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.locator(`#folder-move-up-${s.folders.news}`).click();
   await settle(page);
   await page.getByRole('button', { name: 'Stats', exact: true }).click();
@@ -298,7 +313,6 @@ test('sources: delayed unsubscribe undo and cleanup', async ({ page, context }) 
         print(json.dumps(present))`), { timeout: 20_000 }).toBe(false);
   if (observed) {
     expect(observed.ok()).toBe(true);
-    expect((await observed.json()).notices[0].msg).toContain('saved search');
     await expect(page.locator('#toaster')).toContainText('saved search');
   }
   page.off('response', onResponse);

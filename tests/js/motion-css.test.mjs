@@ -403,8 +403,10 @@ test('motion css: confirm and attention rings run on tokens and colour tokens an
   ]) {
     assert.deepEqual(declsFor(rules, `.${name}`, top), { animation: `${name} var(${time}) var(--rf-ease-out)` }, name);
     // Paint only: the ring moves nothing around it.
-    assert.deepEqual(frame(name, 'from'), { 'box-shadow': `0 0 0 3px var(${colour})` }, name);
-    assert.deepEqual(frame(name, 'to'), { 'box-shadow': '0 0 0 3px transparent' }, name);
+    assert.deepEqual(frame(name, 'from'), { 'box-shadow': `var(--rf-ring, ) 0 0 0 3px var(${colour})` }, name);
+    assert.deepEqual(frame(name, 'to'), { 'box-shadow': 'var(--rf-ring, ) 0 0 0 3px transparent' }, name);
     assert.deepEqual(declsFor(rules, `.${name}`, isReduced), { animation: 'none !important' }, name);
   }
+  // A segmented radio face sits in a clipping box: its ring is inset.
+  assert.deepEqual(declsFor(rules, '.sr-only + *', top), { '--rf-ring': 'inset' });
 });
