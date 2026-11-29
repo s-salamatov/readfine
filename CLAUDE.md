@@ -290,19 +290,30 @@ readfine.app.
   `build(target, opts)` returns steps `{target, frames, duration, delay, ease}` whose
   frame lists end at `'rest'` (except `visibility`). `budget` is at most `--t-slow`, or
   `--t-fast-max` when `frequent`. `list-enter` cascades the first `--rf-stagger-max` (10)
-  items in view; further items in view stay invisible until the last of those starts.
-  `flash` is the CSS class `.rf-flash`, not an anime preset
+  items in view; further items in view stay invisible until the last of those starts
 - anime registers `--translate*`, `--scale*`, `--rotate*`, `--skew*` and `--perspective`
   with `CSS.registerProperty` (`inherits: false`) on first use; do not name custom
   properties so
 - Entrances are wired in `motion-presets.js`: a new list view and loaded-more rows
   cascade, the article panel and inline article fade up, j/k flashes the row, and
   `data-motion="fade-up|fade-up-short|pop|list-enter"` (so far only `/dev/ui` uses it)
-  plays on arrival or reveal. Played elements are marked `data-motion-done`. Background
+  plays on arrival or reveal. `data-motion="attention|flash"` are the only presets that
+  play on first paint (the sign-in and registration errors). Played elements are marked `data-motion-done`. Background
   refreshes, same-id replacements, out-of-band nodes and View Transition swaps play no
   entrance (a finished AI block still fades up). `settle:0ms` is added to the swaps of the
   inline article, of an AI poll block and of the AI block a new summary is about to mark
-  busy, and to an article swap that opens in a View Transition
+  busy, to an article swap that opens in a View Transition, and to a chat POST, a boosted
+  body swap and a response with an `aria-invalid="true"` field
+- Forms, settings, assistant and loading states are wired in `motion-presets.js`:
+  `rf:settingsaved` plays `confirm`; `rf:settingreverted` (`{field}`, from
+  `RFSettings.restore()` each time a control is put back to a confirmed value) plays
+  `attention` and its ring; a form error is the first `aria-invalid="true"` field of the
+  response (it shakes, its `-error` text fades up); a boosted body swap fades up the
+  `<main>`; `busy-in` starts on `htmx:beforeSend` and is stopped on `htmx:afterRequest`,
+  and `styles/motion.css` removes the transition htmx injects on its indicators
+- CSS-class presets live in `styles/motion.css` and are registered in `motion.js` only:
+  `flash`, `confirm`, `attention-ring`. `fade-up` and `fade-up-short` also take a signed
+  `dx`, bounded like `dy`
 - Overlays and reveals are bound by a selector registry in `motion-presets.js`, not by
   macro attributes: the overlay macros are in the offline snapshot, and no module calls
   the layer. With a `toggle` listener for `<details>` and an `<html>` class observer for
@@ -331,7 +342,8 @@ readfine.app.
 - Opt-in hooks: `data-motion-flip` (like `#article-list`: when a child is removed or
   hidden, its siblings slide into place; also on the pending-delete containers of the
   Sources table and the Labels and Filters lists), `data-motion-count` (a changed number
-  pops), `data-motion-skip` (no entrance inside; `RFMotion.enter` ignores it),
+  pops; one number per element, with a stable id if swaps replace it, as in the Catch me
+  up estimate), `data-motion-skip` (no entrance inside; `RFMotion.enter` ignores it),
   `data-motion-press="off|soft"`, `data-motion-transition` (a swap target that may open
   in a View Transition; on `#article-detail`), and `data-rf-motion-trace` on `<html>`
   (fills `RFMotion.trace` for tests)
@@ -364,9 +376,8 @@ readfine.app.
 - `scripts/check-motion-calls.mjs` (in `check:sources` and CI) rejects animation calls
   outside the two layer files, apart from its bounded `ALLOW` list (among them one
   `play('swipe-snap', …)` in `ui/read.js`, at most six `_shellTransition` calls in
-  `app.js`, each keyed by one of five listed keys or a ternary of two, and the legacy
-  `RFMotion.animate` in `feeds-settings.js` until s4; the fenced legacy path is not for
-  new code). `motion-presets.js` may use `play`, `enter`, `_layer` and aliases of
+  `app.js`, each keyed by one of five listed keys or a ternary of two). `motion.js` has no
+  exemption from the engine rules. `motion-presets.js` may use `play`, `enter`, `_layer` and aliases of
   `RFMotion`, but no anime, `.animate(` or View Transition call. Elsewhere, assigning
   `RFMotion` itself to a name is rejected. Not seen: computed access, `RFMotion` passed
   on without `=`, an alias of one member
